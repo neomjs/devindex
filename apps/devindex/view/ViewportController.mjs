@@ -26,19 +26,26 @@ class ViewportController extends Controller {
     }
 
     /**
-     *
+     * @summary Applies a launch theme for this visit while restoring the saved visual preferences.
      */
     onComponentConstructed() {
-        let me = this;
+        const me          = this,
+              config      = Neo.windowConfigs?.[me.windowId] || Neo.config,
+              requested   = new URLSearchParams(config.url?.search).get('theme'),
+              launchTheme = config.themes?.includes(requested) ? requested : null;
+
+        if (launchTheme) {
+            me.setTheme(launchTheme, false)
+        }
 
         Neo.main.addon.LocalStorage.readLocalStorageItem({
             key     : ['devindexTheme', 'devindexSlowHeaderVisuals', 'devindexAnimateGridVisuals'],
             windowId: me.windowId
         }).then(({value}) => {
-            if (value.devindexTheme) {
-                me.setTheme(value.devindexTheme, false)
-            } else if (Neo.config.prefersDarkTheme) {
-                me.setTheme('neo-theme-neo-dark', false)
+            const restoredTheme = value.devindexTheme || (config.prefersDarkTheme && 'neo-theme-neo-dark');
+
+            if (!launchTheme && restoredTheme) {
+                me.setTheme(restoredTheme, false)
             }
 
             if (value.devindexSlowHeaderVisuals !== null) {

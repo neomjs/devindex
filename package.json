@@ -4,7 +4,7 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "postinstall"                          : "node ./buildScripts/linkMarkedForWorkerScope.mjs && node ./buildScripts/pullDevIndexData.mjs && neo-agent-skills-materialize",
+        "postinstall"                          : "node ./buildScripts/linkMarkedForWorkerScope.mjs && node ./buildScripts/pullDevIndexData.mjs && neo-agent-skills-materialize && npm run generate-agents-md",
         "add-config"                           : "node ./node_modules/neo.mjs/buildScripts/create/addConfig.mjs",
         "build-all"                            : "node ./node_modules/neo.mjs/buildScripts/build/all.mjs -n",
         "build-all-questions"                  : "node ./node_modules/neo.mjs/buildScripts/build/all.mjs",
@@ -27,6 +27,7 @@
         "devindex:optout"                      : "node ./services/cli.mjs optout",
         "devindex:spider"                      : "node ./services/cli.mjs spider",
         "devindex:update"                      : "node ./services/cli.mjs update --limit 200",
+        "generate-agents-md"                   : "neo-agent-skills-agents-md --repo devindex --out AGENTS.md --pointer",
         "generate-docs-json"                   : "node ./node_modules/neo.mjs/buildScripts/docs/generateDocsJson.mjs",
         "lint-public-docs"                     : "node ./buildScripts/lintPublicDocs.mjs",
         "server-start"                         : "webpack serve -c ./node_modules/neo.mjs/buildScripts/webpack/webpack.server.config.mjs --open",

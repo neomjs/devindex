@@ -40,7 +40,7 @@
     },
     "devDependencies": {
         "@fortawesome/fontawesome-free": "^7.3.0",
-        "@playwright/test"             : "^1.65.1",
+        "@playwright/test"             : "^1.65.2",
         "acorn"                        : "^8.19.0",
         "astring"                      : "^1.9.0",
         "autoprefixer"                 : "^10.7.1",
@@ -60,7 +60,7 @@
         "js-yaml"                      : "^5.5.0",
         "jsdoc-api"                    : "^9.3.6",
         "marked"                       : "^18.4.0",
-        "mermaid"                      : "^12.4.0",
+        "mermaid"                      : "^12.4.1",
         "monaco-editor"                : "0.58.0",
         "neo-agent-skills"             : "^2.16.0",
         "parse5"                       : "^8.1.1",

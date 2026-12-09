@@ -58,8 +58,9 @@ class HeaderToolbar extends Toolbar {
             },
 
             items: [{
-                handler: 'onSwitchTheme',
-                iconCls: 'fa-solid fa-moon',
+                ariaLabel: 'Switch to dark theme',
+                handler  : 'onSwitchTheme',
+                iconCls  : 'fa-solid fa-moon',
                 reference: 'theme-switch-button',
                 tooltip: {
                     text     : 'Switch Theme',
@@ -67,25 +68,30 @@ class HeaderToolbar extends Toolbar {
                     hideDelay: 0
                 }
             }, {
-                iconCls: 'fa-brands fa-github',
-                url    : 'https://github.com/neomjs/neo',
+                ariaLabel: 'GitHub repository',
+                iconCls  : 'fa-brands fa-github',
+                url      : 'https://github.com/neomjs/neo',
                 tooltip: {
                     text     : 'GitHub',
                     showDelay: 0,
                     hideDelay: 0
                 }
             }, {
-                iconCls: 'fa-brands fa-discord',
-                url    : 'https://discord.gg/6p8paPq',
+                ariaLabel: 'Join Discord',
+                iconCls  : 'fa-brands fa-discord',
+                url      : 'https://discord.gg/6p8paPq',
                 tooltip: {
                     text     : 'Join Discord',
                     showDelay: 0,
                     hideDelay: 0
                 }
             }, {
+                ariaLabel: 'Toggle Search & Settings panel',
                 handler  : 'onControlsToggleButtonClick',
                 iconCls  : 'fas fa-magnifying-glass',
                 reference: 'controls-toggle-button',
+                // The Search & Settings drawer starts collapsed
+                vdom     : {'aria-expanded': 'false'},
                 tooltip  : {
                     text     : 'Search & Settings',
                     showDelay: 0,

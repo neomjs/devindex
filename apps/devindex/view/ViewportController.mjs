@@ -68,6 +68,7 @@ class ViewportController extends Controller {
             gridWrapper = me.getReference('grid-wrapper');
 
         button.expanded = !button.expanded;
+        button.changeVdomRootKey('aria-expanded', String(Boolean(button.expanded)));
 
         controls.toggleCls('neo-expanded');
 
@@ -143,7 +144,10 @@ class ViewportController extends Controller {
         me.component.theme = theme;
 
         if (btn) {
-            btn.iconCls = iconCls
+            btn.set({
+                ariaLabel: theme === 'neo-theme-neo-dark' ? 'Switch to light theme' : 'Switch to dark theme',
+                iconCls
+            })
         }
 
         if (updateStorage) {

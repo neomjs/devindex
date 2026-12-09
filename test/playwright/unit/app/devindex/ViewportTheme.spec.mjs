@@ -20,7 +20,7 @@ for (const {name, requested, stored, prefersDarkTheme, expected, explicit} of [
               previousConfigs = Neo.windowConfigs,
               previousPreference = Neo.config.prefersDarkTheme,
               state = {},
-              button = {},
+              button = {set(values) { Object.assign(this, values) }},
               writes = [],
               controller = {
                   component: {},
@@ -53,6 +53,7 @@ for (const {name, requested, stored, prefersDarkTheme, expected, explicit} of [
 
             expect(controller.component.theme).toBe(expected);
             expect(button.iconCls).toBe(expected === dark ? 'fa-solid fa-sun' : 'fa-solid fa-moon');
+            expect(button.ariaLabel).toBe(expected === dark ? 'Switch to light theme' : 'Switch to dark theme');
             expect(state).toEqual({slowHeaderVisuals: true, animateGridVisuals: false});
             expect(writes).toEqual([])
         } finally {

@@ -98,14 +98,14 @@ function buildStoreSnapshot(overrides={}) {
 }
 
 /**
- * @summary Pins the #9 cursor-replay contract across OptIn, OptOut, and verified Storage hydration.
+ * @summary Pins the OptIn cursor-replay contract across OptIn, OptOut, and verified Storage hydration.
  *
  * A completed opt-out must survive subsequent runs even when the user's pre-opt-out star remains
  * on `neomjs/devindex-opt-in`. That holds only while `optin-sync.json` advances and is carried
  * forward through verified working-set hydration; pinning the cursor to a stale value causes
  * `OptIn` to replay the older star and remove the user from `blocklist.json`.
  */
-test.describe('DevIndex OptIn cursor replay (#9)', () => {
+test.describe('DevIndex OptIn cursor replay', () => {
     test.describe.configure({mode: 'serial'});
 
     let originalEnv,
@@ -250,7 +250,7 @@ test.describe('DevIndex OptIn cursor replay (#9)', () => {
         await Storage.hydrateWorkingSet();
         await OptIn.run();
 
-        // Proves the #9 failure mode directly: a stale cursor removes alice from the blocklist and re-tracks her
+        // Proves the frozen-cursor failure mode directly: a stale cursor removes alice from the blocklist and re-tracks her
         expect((await Storage.getBlocklist()).has('alice')).toBe(false);
         expect((await Storage.getTracker()).map(t => t.login)).toContain('alice')
     });

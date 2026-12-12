@@ -36,7 +36,7 @@
         "watch-themes"                         : "node ./node_modules/neo.mjs/buildScripts/helpers/watchThemes.mjs"
     },
     "dependencies": {
-        "neo.mjs": "14.1.0"
+        "neo.mjs": "14.2.0"
     },
     "devDependencies": {
         "@fortawesome/fontawesome-free": "^7.3.0",
@@ -59,7 +59,7 @@
         "inquirer"                     : "^15.0.0",
         "js-yaml"                      : "^5.5.1",
         "jsdoc-api"                    : "^9.3.6",
-        "marked"                       : "^18.4.0",
+        "marked"                       : "^18.4.1",
         "mermaid"                      : "^12.4.1",
         "monaco-editor"                : "0.58.0",
         "neo-agent-skills"             : "^2.23.2",
@@ -67,11 +67,11 @@
         "postcss"                      : "^8.5.34",
         "postcss-selector-parser"      : "^7.1.1",
         "postcss-value-parser"         : "^4.2.0",
-        "sass"                         : "^1.108.2",
+        "sass"                         : "^1.109.0",
         "terser"                       : "^5.51.4",
         "url"                          : "^0.11.4",
         "webpack"                      : "^5.113.0",
-        "webpack-cli"                  : "^7.3.2",
+        "webpack-cli"                  : "^7.3.3",
         "webpack-dev-server"           : "^6.2.1",
         "webpack-hook-plugin"          : "^1.0.7",
         "ws"                           : "^8.23.1"

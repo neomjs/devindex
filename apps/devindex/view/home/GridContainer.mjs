@@ -30,10 +30,10 @@ class GridContainer extends BaseGridContainer {
         dataMode_: 'total',
         /**
          * @member {Object} body
+         * @reactive
          */
         body: {
             bufferColumnRange: 1,
-            bufferRowRange   : 1,
             listeners        : {
                 isScrollingChange: 'onGridIsScrollingChange'
             }
@@ -50,7 +50,14 @@ class GridContainer extends BaseGridContainer {
         /**
          * @member {Number} rowHeight=50
          */
-        rowHeight: 50
+        rowHeight: 50,
+        /**
+         * @member {Object} view
+         * @reactive
+         */
+        view: {
+            bufferRowRange: 1
+        }
     }
 
     /**
@@ -62,6 +69,7 @@ class GridContainer extends BaseGridContainer {
     }
 
     /**
+     * @summary Remaps dynamic column fields and active sort property for the selected contribution mode and repaints mounted cells.
      * @param {String} value
      * @param {String} oldValue
      */
@@ -178,7 +186,7 @@ class GridContainer extends BaseGridContainer {
         }
 
         // 3. Refresh Grid View
-        me.body.createViewData(false, true)
+        me.repaintCells()
     }
 
     /**

@@ -34,6 +34,7 @@ class MainContainerController extends Controller {
     }
 
     /**
+     * @summary Updates the View-owned vertical buffer row range when the Settings selector changes.
      * @param {Object} data
      */
     onBufferRowRangeChange(data) {
@@ -44,7 +45,7 @@ class MainContainerController extends Controller {
                 value = value.id
             }
 
-            this.getReference('grid').body.bufferRowRange = parseInt(value)
+            this.getReference('grid').view.bufferRowRange = parseInt(value)
         }
     }
 

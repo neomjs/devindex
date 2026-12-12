@@ -37,8 +37,19 @@ class MockController extends ComponentController {
 MockController = Neo.setupClass(MockController);
 
 test.describe.serial('DevIndex Grid Scroll Profile', () => {
+    let originalCanvas;
 
     test.beforeEach(async () => {
+        originalCanvas    = Neo.worker.Canvas;
+        Neo.worker.Canvas = {loadModule: async () => {}, unregisterCanvas() {}}
+    });
+
+    test.afterEach(() => {
+        if (originalCanvas === undefined) {
+            delete Neo.worker.Canvas
+        } else {
+            Neo.worker.Canvas = originalCanvas
+        }
     });
 
     test('Profile massive VDOM delta on scroll (syncVnodeTree)', async () => {
@@ -74,8 +85,9 @@ test.describe.serial('DevIndex Grid Scroll Profile', () => {
         await grid.initVnode();
         grid.mounted = true;
 
-        // Force the grid body to generate its initial view data
-        const gridBody = grid.body;
+        // Horizontal column window stays on gridBody; vertical row window lives on grid.view
+        const gridBody = grid.body,
+              gridView = grid.view;
 
         // Manually setup column positions (normally done by HeaderToolbar)
         const colPos = grid.columns.items.map((col, index) => ({
@@ -87,35 +99,38 @@ test.describe.serial('DevIndex Grid Scroll Profile', () => {
         gridBody.columnPositions.clear();
         gridBody.columnPositions.add(colPos);
 
-        // Setting availableHeight allows buffer calculation to work in unit test mode
         gridBody.set({
-            availableHeight: 2000,
-            containerWidth : 1920,
-            mountedColumns : [0, colPos.length - 1]
+            containerWidth: 1920,
+            mountedColumns: [0, colPos.length - 1]
         });
+
+        // Setting availableHeight on grid.view allows vertical buffer calculation in unit test mode
+        gridView.availableHeight = 2000;
 
         // 4. Wait for the initial VDOM generation to settle
         await grid.timeout(50);
-        await grid.promiseUpdate();
+        await gridView.promiseUpdate();
 
         // At this point, the grid has rendered the first ~40-50 rows.
-        // We will simulate a large scroll jump, which causes createViewData
-        // to replace all existing row VDOM nodes with new ones, triggering
-        // massive amounts of syncVnodeTree() overhead.
-
-        gridBody.scrollTop = 50000; // Jump down significantly
-
+        // Simulate a large vertical scroll jump via grid.view.syncBodies(), which updates
+        // scrollTop/startIndex/mountedRows and recycles every pooled row in one View flush,
+        // exercising the full VDOM diff and syncVnodeTree() path.
         expect(gridBody.items.length).toBeGreaterThan(40);
+        expect(gridView.mountedRows[0]).toBe(0);
 
         const start = performance.now();
 
-        // Trigger the VDOM generation for the new scroll position
-        gridBody.createViewData();
+        // Trigger vertical window sync and VDOM generation for the new scroll position
+        gridView.syncBodies(50000);
 
         // Wait for the complete VDOM update cycle (including executeVdomUpdate -> resolveVdomUpdate -> syncVnodeTree)
-        await grid.promiseUpdate();
+        await gridView.promiseUpdate();
 
         const duration = performance.now() - start;
+
+        expect(gridView.startIndex).toBe(1000);
+        expect(gridView.mountedRows[0]).toBe(999);
+        expect(gridBody.items.some(row => row.rowIndex === 1000)).toBe(true);
 
         // Currently, without the optimization, this might take >500ms or even >1000ms.
         // We expect it to drop drastically (e.g. < 200ms or less) with the Map fix.

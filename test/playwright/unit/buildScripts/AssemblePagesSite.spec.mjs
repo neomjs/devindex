@@ -4,7 +4,9 @@ import os                                            from 'os';
 import path                                          from 'path';
 import {ENTRIES, SITE_DATA, assembleSite, entryPage} from '../../../../buildScripts/assemblePagesSite.mjs';
 
-const ENTRY = '<!doctype html><html><head><meta charset="UTF-8"><link rel="icon" href="./resources/images/neo_logo_favicon.svg"></head><body><script src="../../src/MicroLoader.mjs" type="module"></script></body></html>';
+const
+    BUNDLED = ['dist/development', 'dist/production'],
+    ENTRY   = '<!doctype html><html><head><meta charset="UTF-8"><link rel="icon" href="./resources/images/neo_logo_favicon.svg"></head><body><script src="../../src/MicroLoader.mjs" type="module"></script></body></html>';
 
 /**
  * @summary A minimal workspace after `build-all`, as `assembleSite` reads it.
@@ -12,18 +14,37 @@ const ENTRY = '<!doctype html><html><head><meta charset="UTF-8"><link rel="icon"
  * @returns {Object} The `assembleSite` options, pointing into a fresh temp directory
  */
 function fixture(users) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devindex-pages-'));
+    const
+        root      = fs.mkdtempSync(path.join(os.tmpdir(), 'devindex-pages-')),
+        writeFile = (relPath, content) => {
+            const full = path.join(root, relPath);
 
-    for (const entry of Object.values(ENTRIES)) {
-        fs.mkdirSync(path.join(root, entry), {recursive: true});
-        fs.writeFileSync(path.join(root, entry, 'index.html'), ENTRY);
-        fs.writeFileSync(path.join(root, entry, 'neo-config.json'), JSON.stringify({appPath: 'apps/devindex/app.mjs', basePath: '../../../../', mainPath: '../main.js', workerBasePath: '../../'}));
+            fs.mkdirSync(path.dirname(full), {recursive: true});
+            fs.writeFileSync(full, content)
+        };
+
+    const configs = {
+        development       : {appPath: '../../apps/devindex/app.mjs', basePath: '../../', environment: 'development', mainPath: '../node_modules/neo.mjs/src/Main.mjs', workerBasePath: '../../node_modules/neo.mjs/src/worker/'},
+        'dist/development': {appPath: 'apps/devindex/app.mjs', basePath: '../../../../', environment: 'dist/development', mainPath: '../main.js', workerBasePath: '../../'},
+        'dist/esm'        : {appPath: 'apps/devindex/app.mjs', basePath: '../../../../', environment: 'dist/esm', mainPath: './Main.mjs', workerBasePath: '../../src/worker/'},
+        'dist/production' : {appPath: 'apps/devindex/app.mjs', basePath: '../../../../', environment: 'dist/production', mainPath: '../main.js', workerBasePath: '../../'}
+    };
+
+    for (const [build, entry] of Object.entries(ENTRIES)) {
+        writeFile(`${entry}index.html`, ENTRY);
+        writeFile(`${entry}neo-config.json`, JSON.stringify(configs[build]))
     }
 
-    fs.mkdirSync(path.join(root, 'learn'));
-    fs.writeFileSync(path.join(root, 'learn/tree.json'), '{"data":[]}');
-    fs.mkdirSync(path.join(root, 'resources/images'), {recursive: true});
-    fs.writeFileSync(path.join(root, 'resources/images/logo.svg'), '<svg/>');
+    writeFile('src/MicroLoader.mjs', 'export {}');
+    writeFile('dist/highlight/highlight.custom.min.js', '');
+    writeFile('learn/tree.json', '{"data":[]}');
+    writeFile('resources/images/logo.svg', '<svg/>');
+    writeFile('resources/theme-map.json', '{}');
+    writeFile('node_modules/neo.mjs/src/Main.mjs', 'export {}');
+    writeFile('node_modules/neo.mjs/dist/marked.mjs', 'export {}');
+    writeFile('node_modules/neo.mjs/dist/mermaid.mjs', 'export default {}');
+    writeFile('node_modules/@fortawesome/fontawesome-free/css/all.min.css', '');
+    writeFile('node_modules/@fortawesome/fontawesome-free/webfonts/fa-solid.woff2', '');
 
     users !== null && fs.writeFileSync(path.join(root, 'users.jsonl'), users);
 
@@ -37,8 +58,9 @@ function fixture(users) {
 }
 
 /**
- * The Pages site's assembly: every build's entry reaches the mount from its own directory, production's entry also
- * serves the site root, and a site without contributors or without a build is refused before anything is written.
+ * The Pages site's assembly: bundled builds reach the mount via `<base>`, `dist/esm` and `development` keep their
+ * built/source entries with `isGitHubPages: true` and shared runtime/FontAwesome/highlight assets, production's
+ * entry also serves the site root, and a site without contributors or a required asset is refused before writing.
  */
 test.describe('buildScripts/assemblePagesSite', () => {
     for (const [label, users] of [['missing', null], ['empty', ''], ['blank lines only', '\n\n']]) {
@@ -50,7 +72,7 @@ test.describe('buildScripts/assemblePagesSite', () => {
         })
     }
 
-    test('every entry serves the app from its build\'s directory, and the receipt names the data and entries it shipped', () => {
+    test('every environment reaches the mount cleanly, and the receipt names all four entries and data it shipped', () => {
         const
             options = fixture('{"l":"a"}\n{"l":"b"}\n'),
             receipt = assembleSite(options),
@@ -63,8 +85,10 @@ test.describe('buildScripts/assemblePagesSite', () => {
         expect(root).toContain('href="apps/devindex/resources/images/neo_logo_favicon.svg"');
         expect(root).toContain('window.location.hash = target.getAttribute(\'href\')');
 
-        for (const [build, entry] of Object.entries(ENTRIES)) {
-            const config = JSON.parse(page(`${build}/neo-config.json`));
+        for (const build of BUNDLED) {
+            const
+                entry  = ENTRIES[build],
+                config = JSON.parse(page(`${build}/neo-config.json`));
 
             expect(page(`${entry}index.html`)).toContain('<head><base href="../../">');
             expect(config).toMatchObject({appPath: 'apps/devindex/app.mjs', basePath: '../../', isGitHubPages: true, mainPath: '../main.js', workerBasePath: './'});
@@ -74,44 +98,79 @@ test.describe('buildScripts/assemblePagesSite', () => {
             expect(receipt.entries[build]).toBe(new URL(entry, receipt.publicBase).href)
         }
 
+        // dist/esm and development keep index.html as built (no <base>) and set isGitHubPages: true in their entry config
+        for (const [build, expectedBasePath] of [['dist/esm', '../../../../'], ['development', '../../']]) {
+            const
+                entry  = ENTRIES[build],
+                config = JSON.parse(page(`${entry}neo-config.json`));
+
+            expect(page(`${entry}index.html`)).toBe(ENTRY);
+            expect(config).toMatchObject({basePath: expectedBasePath, isGitHubPages: true});
+            expect(new URL(config.basePath, new URL(entry, receipt.publicBase)).href).toBe(receipt.publicBase);
+            expect(receipt.entries[build]).toBe(new URL(entry, receipt.publicBase).href)
+        }
+
         expect(page('apps/devindex/resources/data/users.jsonl')).toBe('{"l":"a"}\n{"l":"b"}\n');
         expect(fs.existsSync(path.join(out, 'learn/tree.json'))).toBe(true);
         expect(fs.existsSync(path.join(out, 'resources/images/logo.svg'))).toBe(true);
+        expect(fs.existsSync(path.join(out, 'resources/theme-map.json'))).toBe(true);
+        expect(fs.existsSync(path.join(out, 'src/MicroLoader.mjs'))).toBe(true);
+        expect(fs.existsSync(path.join(out, 'dist/highlight/highlight.custom.min.js'))).toBe(true);
+        expect(fs.existsSync(path.join(out, 'dist/mermaid.mjs'))).toBe(true);
+        expect(fs.existsSync(path.join(out, 'node_modules/neo.mjs/src/Main.mjs'))).toBe(true);
+        expect(fs.existsSync(path.join(out, 'node_modules/neo.mjs/dist/marked.mjs'))).toBe(true);
+        expect(fs.existsSync(path.join(out, 'node_modules/@fortawesome/fontawesome-free/css/all.min.css'))).toBe(true);
+        expect(fs.existsSync(path.join(out, 'node_modules/@fortawesome/fontawesome-free/webfonts/fa-solid.woff2'))).toBe(true);
 
         expect(receipt).toMatchObject({commit: 'abc123', contentBase: 'https://example.test/devindex/learn/', dataRecords: 2, publicBase: 'https://example.test/devindex/'});
-        expect(Object.keys(receipt.entries)).toEqual(['dist/development', 'dist/production']);
+        expect(Object.keys(receipt.entries)).toEqual(['development', 'dist/development', 'dist/esm', 'dist/production']);
         expect(receipt.dataDigest).toMatch(/^[0-9a-f]{64}$/);
         expect(JSON.parse(page('deploy-receipt.json'))).toEqual(receipt)
     });
 
-    test('a build\'s own copy of the contributor index stays out of the site, which ships the index once', () => {
+    test('build copies of the index and the pipeline working set stay out of the site, which ships users.jsonl once', () => {
         const options = fixture('{"l":"a"}\n');
 
-        for (const build of Object.keys(ENTRIES)) {
+        for (const build of [...BUNDLED, 'dist/esm']) {
             fs.mkdirSync(path.join(options.root, build, SITE_DATA), {recursive: true});
             fs.writeFileSync(path.join(options.root, build, SITE_DATA, 'users.jsonl'), '{"l":"stale"}\n');
             fs.mkdirSync(path.join(options.root, build, 'apps/devindex/resources/images'), {recursive: true});
             fs.writeFileSync(path.join(options.root, build, 'apps/devindex/resources/images/logo.svg'), '<svg/>')
         }
 
+        // Pipeline working-set files beside apps/devindex/resources/data/ must not leak into _site
+        fs.mkdirSync(path.join(options.root, SITE_DATA), {recursive: true});
+        fs.writeFileSync(path.join(options.root, SITE_DATA, 'visited.json'), '{}');
+        fs.writeFileSync(path.join(options.root, SITE_DATA, 'allowlist.json'), '[]');
+        fs.mkdirSync(path.join(options.root, 'apps/devindex/resources/images'), {recursive: true});
+        fs.writeFileSync(path.join(options.root, 'apps/devindex/resources/images/logo.svg'), '<svg/>');
+
         assembleSite(options);
 
-        for (const build of Object.keys(ENTRIES)) {
+        for (const build of [...BUNDLED, 'dist/esm']) {
             expect(fs.existsSync(path.join(options.out, build, SITE_DATA))).toBe(false);
             // The rest of the build's resources still ship
             expect(fs.existsSync(path.join(options.out, build, 'apps/devindex/resources/images/logo.svg'))).toBe(true)
         }
 
-        expect(fs.readFileSync(path.join(options.out, SITE_DATA, 'users.jsonl'), 'utf-8')).toBe('{"l":"a"}\n')
+        expect(fs.readdirSync(path.join(options.out, SITE_DATA))).toEqual(['users.jsonl']);
+        expect(fs.readFileSync(path.join(options.out, SITE_DATA, 'users.jsonl'), 'utf-8')).toBe('{"l":"a"}\n');
+        expect(fs.existsSync(path.join(options.out, 'apps/devindex/resources/images/logo.svg'))).toBe(true)
     });
 
-    test('a workspace missing a build refuses the site before anything is written', () => {
-        const options = fixture('{"l":"a"}\n');
+    test('a workspace missing a required build or asset refuses the site before anything is written', () => {
+        for (const [removePath, pattern] of [
+            ['dist/development', /no dist\/development\/apps\/devindex\/index\.html/],
+            ['dist/esm', /no dist\/esm\/apps\/devindex\/index\.html/],
+            ['resources/theme-map.json', /no resources\/theme-map\.json/]
+        ]) {
+            const options = fixture('{"l":"a"}\n');
 
-        fs.rmSync(path.join(options.root, 'dist/development'), {recursive: true});
+            fs.rmSync(path.join(options.root, removePath), {recursive: true});
 
-        expect(() => assembleSite(options)).toThrow(/no dist\/development\/apps\/devindex\/index\.html/);
-        expect(fs.existsSync(options.out)).toBe(false)
+            expect(() => assembleSite(options)).toThrow(pattern);
+            expect(fs.existsSync(options.out)).toBe(false)
+        }
     });
 
     test('a public base without its trailing slash is refused before anything is written', () => {

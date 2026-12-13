@@ -18,16 +18,11 @@ class MainContainerStateProvider extends StateProvider {
          */
         data: {
             /**
+             * Resolved in {@link #construct} via {@link #resolveContentPath} so App worker fetches
+             * (`TreeList` `tree.json` and `Neo.app.content.Component` `.md` articles) stay inside sub-path mounts.
              * @member {String|null} data.contentPath=null
              */
-            /*
-             * `basePath` is document-relative but read inside a worker. In development the worker runs from
-             * `node_modules/neo.mjs/src/worker/`, where a relative climb lands in the engine package (whose own
-             * `learn/tree.json` answers 200), so development reads the origin-absolute `/learn/`. A built site is
-             * mounted under a sub-path, and its entry serves page and workers from one base
-             * (`buildScripts/assemblePagesSite.mjs`), so there `basePath` names the mount from both sides.
-             */
-            contentPath: Neo.config.environment === 'development' ? '/learn/' : Neo.config.basePath + 'learn/',
+            contentPath: null,
             /**
              * @member {Number|null} data.countPages=null
              */
@@ -63,6 +58,31 @@ class MainContainerStateProvider extends StateProvider {
                 module: ContentStore
             }
         }
+    }
+
+    /**
+     * @summary Resolves the `learn/` base URL against the document base rather than the worker script.
+     *
+     * In development the App worker runs inside `node_modules/neo.mjs/src/worker/`, where a bare relative
+     * `basePath` passed to `fetch()` in `Neo.app.content.Component#doFetchContent` climbs into the engine
+     * package, while an origin-absolute `/learn/` escapes sub-path mounts such as `/devindex/`.
+     * @param {Object} [config=Neo.config]
+     * @returns {String}
+     */
+    static resolveContentPath(config=Neo.config) {
+        let basePath = config?.basePath || '../../';
+
+        return config?.url?.base
+            ? new URL(`${basePath}learn/`, config.url.base).href
+            : `${basePath}learn/`
+    }
+
+    /**
+     * @param {Object} config
+     */
+    construct(config) {
+        super.construct(config);
+        this.setData('contentPath', this.constructor.resolveContentPath())
     }
 
     /**

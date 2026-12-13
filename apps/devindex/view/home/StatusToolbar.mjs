@@ -78,7 +78,9 @@ class StatusToolbar extends Toolbar {
                 text : '•'
             }, {
                 ntype    : 'label',
+                role     : 'status',
                 reference: 'count-rows-label',
+                vdom     : {'aria-live': 'polite'},
                 text     : 'Visible Rows: 0'
             }]
         }]

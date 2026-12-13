@@ -46,7 +46,7 @@
         "autoprefixer"                 : "^10.7.1",
         "chalk"                        : "^6.0.1",
         "commander"                    : "^15.1.0",
-        "cssnano"                      : "^10.0.2",
+        "cssnano"                      : "^10.1.0",
         "dotenv"                       : "^18.0.10",
         "envinfo"                      : "^7.21.0",
         "esbuild"                      : "^0.28.1",
@@ -57,7 +57,7 @@
         "highlightjs-line-numbers.js"  : "^2.9.1",
         "html-minifier-terser"         : "^7.2.0",
         "inquirer"                     : "^15.0.0",
-        "js-yaml"                      : "^5.5.1",
+        "js-yaml"                      : "^5.6.0",
         "jsdoc-api"                    : "^9.3.6",
         "marked"                       : "^18.4.1",
         "mermaid"                      : "^12.4.1",
@@ -74,6 +74,6 @@
         "webpack-cli"                  : "^7.3.3",
         "webpack-dev-server"           : "^6.2.1",
         "webpack-hook-plugin"          : "^1.0.7",
-        "ws"                           : "^8.23.1"
+        "ws"                           : "^8.23.2"
     }
 }

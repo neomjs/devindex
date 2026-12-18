@@ -62,7 +62,7 @@
         "marked"                       : "^18.4.1",
         "mermaid"                      : "^12.4.1",
         "monaco-editor"                : "0.58.0",
-        "neo-agent-skills"             : "^2.31.9",
+        "neo-agent-skills"             : "^2.31.10",
         "parse5"                       : "^8.1.1",
         "postcss"                      : "^8.5.35",
         "postcss-selector-parser"      : "^7.1.1",

@@ -3,7 +3,7 @@ import path         from 'path';
 import Neo          from '../node_modules/neo.mjs/src/Neo.mjs';
 import * as core    from '../node_modules/neo.mjs/src/core/_export.mjs';
 import config       from '../services/config.mjs';
-import {SITE_DATA}  from './assemblePagesSite.mjs';
+import {createDevIndexDataUrl} from './devIndexDataUrl.mjs';
 
 /**
  * @summary Fetches the published contributor index onto disk, so the app serves it locally.
@@ -35,7 +35,7 @@ import {SITE_DATA}  from './assemblePagesSite.mjs';
  */
 const
     targetPath = config.paths.users,
-    url        = `${config.publicSite}${SITE_DATA}${targetPath.slice(targetPath.lastIndexOf('/') + 1)}`;
+    url        = createDevIndexDataUrl(config.publicSite, targetPath);
 
 /**
  * @summary Whether this process should skip the fetch entirely.

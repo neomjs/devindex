@@ -65,6 +65,7 @@ class ControlsContainer extends Container {
                     labelText    : 'Username',
                     listeners    : {change: 'onFilterChange'},
                     name         : 'login',
+                    reference    : 'login-field',
                     style        : {marginTop: '.3em'},
                     width        : 200
                 }, {
@@ -75,6 +76,7 @@ class ControlsContainer extends Container {
                     labelText    : 'Fullname',
                     listeners    : {change: 'onFilterChange'},
                     name         : 'name',
+                    reference    : 'name-field',
                     style        : {marginTop: '.3em'},
                     width        : 200
                 }, {
@@ -85,6 +87,7 @@ class ControlsContainer extends Container {
                     labelText    : 'Bio Search',
                     listeners    : {change: 'onFilterChange'},
                     name         : 'bio',
+                    reference    : 'bio-field',
                     style        : {marginTop: '.3em'},
                     width        : 200
                 }, {
@@ -144,6 +147,7 @@ class ControlsContainer extends Container {
                     checked      : false,
                     hideLabel    : true,
                     listeners    : {change: 'onHireableChange'},
+                    reference    : 'hireable-checkbox',
                     valueLabel   : 'Hireable Only',
                     width        : 200
                 }, {
@@ -151,9 +155,18 @@ class ControlsContainer extends Container {
                     checked      : false,
                     hideLabel    : true,
                     listeners    : {change: 'onHideAutomationChange'},
+                    reference    : 'hide-automation-checkbox',
                     style        : {marginTop: '.3em'},
                     valueLabel   : 'Hide Commit Ratio > 90%',
                     width        : 200
+                }, {
+                    ntype    : 'button',
+                    disabled : true,
+                    handler  : 'onResetFiltersClick',
+                    iconCls  : 'fa-solid fa-filter-circle-xmark',
+                    reference: 'reset-filters-button',
+                    text     : 'Reset filters',
+                    ui       : 'secondary'
                 }]
             }, {
                 module   : Profile,

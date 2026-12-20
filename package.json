@@ -60,20 +60,20 @@
         "js-yaml"                      : "^5.6.0",
         "jsdoc-api"                    : "^9.3.6",
         "marked"                       : "^18.4.2",
-        "mermaid"                      : "^12.4.1",
+        "mermaid"                      : "^13.0.0",
         "monaco-editor"                : "0.58.0",
         "neo-agent-skills"             : "^2.31.10",
         "parse5"                       : "^8.1.1",
         "postcss"                      : "^8.5.35",
         "postcss-selector-parser"      : "^7.1.1",
         "postcss-value-parser"         : "^4.2.0",
-        "sass"                         : "^1.109.0",
+        "sass"                         : "^2.1.0",
         "terser"                       : "^5.51.4",
         "url"                          : "^0.11.4",
         "webpack"                      : "^5.113.0",
         "webpack-cli"                  : "^7.3.3",
         "webpack-dev-server"           : "^6.4.0",
         "webpack-hook-plugin"          : "^1.0.7",
-        "ws"                           : "^8.23.2"
+        "ws"                           : "^8.23.3"
     }
 }

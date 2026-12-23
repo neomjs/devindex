@@ -27,4 +27,4 @@ jobs:
         github.event_name == 'pull_request_target' &&
         github.event.pull_request.user.type != 'Bot'
       )
-    uses: neomjs/neo/.github/workflows/claim-responder.yml@5d2c928a56c9041f01740022ba2e894fb92d16a7
+    uses: neomjs/neo/.github/workflows/claim-responder.yml@e82c193bc9839370ce6a281c28ffba43a5e4eab9

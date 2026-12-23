@@ -67,7 +67,7 @@
         "postcss"                      : "^8.5.35",
         "postcss-selector-parser"      : "^7.1.1",
         "postcss-value-parser"         : "^4.2.0",
-        "sass"                         : "^2.1.0",
+        "sass"                         : "^2.2.0",
         "terser"                       : "^5.51.4",
         "url"                          : "^0.11.4",
         "webpack"                      : "^5.114.1",

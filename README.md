@@ -111,7 +111,9 @@ npm run test-unit
 
 ## Contributing
 
-Issues and feature requests belong in **[this repository's tracker](https://github.com/neomjs/devindex/issues)**.
+See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for local verification commands, pull request requirements (`dev` base branch and standalone `Resolves #<issue-id>`), and the canonical **24-hour contributor claim policy** ([canonical policy in `neomjs/neo`](https://github.com/neomjs/neo/blob/dev/CONTRIBUTING.md)).
+
+Issues and feature requests belong in **[this repository's tracker](https://github.com/neomjs/devindex/issues)**. Comment `/claim` on a `good first issue` or `help wanted` ticket before starting work.
 
 One firm rule: **a pull request must reference an existing issue.** Architectural changes get discussed before they get written, not after.
 

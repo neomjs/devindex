@@ -35,6 +35,7 @@ class StatusToolbar extends Toolbar {
         cls: ['devindex-status-toolbar'],
         /**
          * @member {String} dataMode_='total'
+         * @reactive
          */
         dataMode_: 'total',
         /**
@@ -149,14 +150,19 @@ class StatusToolbar extends Toolbar {
     }
 
     /**
-     *
+     * @summary Recomputes the visible row count and mode-specific contribution total labels from the bound store.
      */
     updateLabels() {
         let me                = this,
-            {dataMode, store} = me,
-            {count, items}    = store,
-            total             = 0,
-            i                 = 0,
+            {dataMode, store} = me;
+
+        if (!store) {
+            return
+        }
+
+        let {count, items} = store,
+            total          = 0,
+            i              = 0,
             item, labelText;
 
         switch (dataMode) {

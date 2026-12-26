@@ -58,9 +58,9 @@ class HeaderToolbar extends Toolbar {
             },
 
             items: [{
-                ariaLabel: 'Switch to dark theme',
+                ariaLabel: 'Switch to light theme',
                 handler  : 'onSwitchTheme',
-                iconCls  : 'fa-solid fa-moon',
+                iconCls  : 'fa-solid fa-sun',
                 reference: 'theme-switch-button',
                 tooltip: {
                     text     : 'Switch Theme',

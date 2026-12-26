@@ -1,4 +1,5 @@
-import Controller from '../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import Controller      from '../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import {getStartTheme} from '../../../node_modules/neo.mjs/src/util/Theme.mjs';
 
 /**
  * @class DevIndex.view.ViewportController
@@ -26,28 +27,24 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @summary Applies a launch theme for this visit while restoring the saved visual preferences.
+     * @summary Syncs the viewport and theme toggle with the App worker's resolved start theme without writing back to
+     * storage, then restores the saved visual preferences.
      */
     onComponentConstructed() {
-        const me          = this,
-              config      = Neo.windowConfigs?.[me.windowId] || Neo.config,
-              requested   = new URLSearchParams(config.url?.search).get('theme'),
-              launchTheme = config.themes?.includes(requested) ? requested : null;
+        super.onComponentConstructed();
 
-        if (launchTheme) {
-            me.setTheme(launchTheme, false)
+        let me         = this,
+            config     = Neo.windowConfigs?.[me.windowId] || Neo.config,
+            startTheme = me.component.getTheme?.() || getStartTheme(config);
+
+        if (startTheme) {
+            me.setTheme(startTheme, false)
         }
 
         Neo.main.addon.LocalStorage.readLocalStorageItem({
-            key     : ['devindexTheme', 'devindexSlowHeaderVisuals', 'devindexAnimateGridVisuals'],
+            key     : ['devindexSlowHeaderVisuals', 'devindexAnimateGridVisuals'],
             windowId: me.windowId
         }).then(({value}) => {
-            const restoredTheme = value.devindexTheme || (config.prefersDarkTheme && 'neo-theme-neo-dark');
-
-            if (!launchTheme && restoredTheme) {
-                me.setTheme(restoredTheme, false)
-            }
-
             if (value.devindexSlowHeaderVisuals !== null) {
                 me.setState('slowHeaderVisuals', value.devindexSlowHeaderVisuals === 'true')
             }
@@ -98,38 +95,45 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @param {Object} data
+     * @summary Loads the opposite theme on demand and switches to it with a circular reveal transition.
+     * @param {Object} [data] Pointer event payload providing optional `clientX`/`clientY` reveal coordinates.
      */
     async onSwitchTheme(data) {
         let me       = this,
             viewport = me.component,
-            oldTheme = viewport.theme || 'neo-theme-neo-light',
+            config   = Neo.windowConfigs?.[me.windowId] || Neo.config,
+            oldTheme = viewport.getTheme?.() || viewport.theme || getStartTheme(config) || 'neo-theme-neo-dark',
             newTheme = oldTheme === 'neo-theme-neo-light' ? 'neo-theme-neo-dark' : 'neo-theme-neo-light',
-            radius, x, y;
+            loaded   = true,
+            request;
 
-        if (data.clientX) {
-            x      = data.clientX;
-            y      = data.clientY;
-            radius = Math.hypot(Math.max(x, 3000 - x), Math.max(y, 3000 - y)) // simplified max calculation
+        if (config.themes?.length && !config.themes.includes(newTheme)) {
+            return
+        }
+
+        request = me.themeRequest = (me.themeRequest || 0) + 1;
+
+        if (viewport.loadTheme) {
+            try {
+                loaded = await viewport.loadTheme(newTheme)
+            } catch {
+                return
+            }
+        }
+
+        if (!loaded || me.isDestroyed || me.themeRequest !== request) {
+            return
         }
 
         await Neo.main.DomAccess.startViewTransition({
-            animate: {
-                keyframes: [
-                    {clipPath: `circle(0px at ${x}px ${y}px)`},
-                    {clipPath: `circle(${radius}px at ${x}px ${y}px)`}
-                ],
-                options: {
-                    duration     : 500,
-                    easing       : 'ease-in',
-                    pseudoElement: '::view-transition-new(root)'
-                }
-            },
             delay   : 100,
+            reveal  : {x: data?.clientX, y: data?.clientY},
             windowId: me.windowId
-        });
+        }).catch(() => {});
 
-        me.setTheme(newTheme)
+        if (!me.isDestroyed && me.themeRequest === request) {
+            me.setTheme(newTheme)
+        }
     }
 
     /**

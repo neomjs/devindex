@@ -16,7 +16,6 @@
         "bundle-parse5"                        : "node ./node_modules/neo.mjs/buildScripts/build/parse5.mjs",
         "check-data-tracking"                  : "node ./buildScripts/checkDataTracking.mjs",
         "check-reactive-tags"                  : "node ./node_modules/neo.mjs/buildScripts/helpers/checkReactiveTags.mjs",
-        "convert-design-tokens"                : "node ./node_modules/neo.mjs/buildScripts/helpers/convertDesignTokens.mjs",
         "create-app"                           : "node ./node_modules/neo.mjs/buildScripts/create/app.mjs",
         "create-app-minimal"                   : "node ./node_modules/neo.mjs/buildScripts/create/appMinimal.mjs",
         "create-class"                         : "node ./node_modules/neo.mjs/buildScripts/create/class.mjs",

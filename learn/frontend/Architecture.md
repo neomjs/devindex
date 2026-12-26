@@ -64,8 +64,7 @@ graph TD
 The entry point for DevIndex in the App Worker is `app.mjs`:
 
 ```javascript readonly
-import Overwrites from './Overwrites.mjs';
-import Viewport   from './view/Viewport.mjs';
+import Viewport from './view/Viewport.mjs';
 
 export const onStart = () => Neo.app({
     mainView: Viewport,

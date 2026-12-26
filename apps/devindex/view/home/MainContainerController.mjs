@@ -19,6 +19,11 @@ class MainContainerController extends Controller {
     firstFiltering = true
 
     /**
+     * @member {Boolean} resettingFilters=false
+     */
+    resettingFilters = false
+
+    /**
      * @param {Object} data
      */
     onBufferColumnRangeChange(data) {
@@ -108,6 +113,10 @@ class MainContainerController extends Controller {
             grid  = me.getReference('grid'),
             value = data.component.getSubmitValue();
 
+        if (me.resettingFilters) {
+            return
+        }
+
         if (data.component.name === 'countryCode' && value) {
             value = value.toUpperCase()
         }
@@ -119,7 +128,8 @@ class MainContainerController extends Controller {
         }
 
         grid.store.getFilter(data.component.name).value = value;
-        grid.isLoading = false
+        grid.isLoading = false;
+        me.syncResetFiltersButton()
     }
 
     /**
@@ -152,6 +162,10 @@ class MainContainerController extends Controller {
         let me   = this,
             grid = me.getReference('grid');
 
+        if (me.resettingFilters) {
+            return
+        }
+
         if (me.firstFiltering) {
             me.firstFiltering = false;
             grid.isLoading = 'Is Loading';
@@ -159,7 +173,8 @@ class MainContainerController extends Controller {
         }
 
         grid.store.getFilter('commitRatio').value = data.value ? 90 : null;
-        grid.isLoading = false
+        grid.isLoading = false;
+        me.syncResetFiltersButton()
     }
 
     /**
@@ -169,6 +184,10 @@ class MainContainerController extends Controller {
         let me   = this,
             grid = me.getReference('grid');
 
+        if (me.resettingFilters) {
+            return
+        }
+
         if (me.firstFiltering) {
             me.firstFiltering = false;
             grid.isLoading = 'Is Loading';
@@ -176,7 +195,51 @@ class MainContainerController extends Controller {
         }
 
         grid.store.getFilter('isHireable').value = data.value ? true : null;
-        grid.isLoading = false
+        grid.isLoading = false;
+        me.syncResetFiltersButton()
+    }
+
+    /**
+     * @summary Clears the six Search filters in one Store filter pass and returns focus to Country.
+     */
+    onResetFiltersClick() {
+        let me        = this,
+            grid      = me.getReference('grid'),
+            fieldRefs = ['country-field', 'login-field', 'name-field', 'bio-field'],
+            checkRefs = ['hireable-checkbox', 'hide-automation-checkbox'];
+
+        me.resettingFilters = true;
+
+        try {
+            fieldRefs.forEach(reference => {
+                let field = me.getReference(reference);
+
+                if (field) {
+                    field.value = null
+                }
+            });
+
+            checkRefs.forEach(reference => {
+                let checkbox = me.getReference(reference);
+
+                if (checkbox) {
+                    checkbox.checked = false
+                }
+            })
+        } finally {
+            me.resettingFilters = false
+        }
+
+        // Replacing the six filter configs invokes the Store's filter pipeline once, after all
+        // values are cleared.
+        grid.store.filters = grid.store.filters.map(filter => ({
+            property: filter.property,
+            operator: filter.operator,
+            value   : null
+        }));
+
+        me.syncResetFiltersButton();
+        me.getReference('country-field')?.focus()
     }
 
     /**
@@ -185,6 +248,26 @@ class MainContainerController extends Controller {
      */
     onSelectionModelChange(data) {
         this.getReference('grid').view.selectionModel = data.component.selectionModel
+    }
+
+    /**
+     * @summary Enables the reset action only while at least one Search filter is active.
+     */
+    syncResetFiltersButton() {
+        let me        = this,
+            resetButton = me.getReference('reset-filters-button'),
+            hasValue    = reference => {
+                let field = me.getReference(reference);
+
+                return Boolean(field?.getSubmitValue())
+            },
+            hasActiveFilter = hasValue('country-field') || hasValue('login-field') || hasValue('name-field') ||
+                hasValue('bio-field') || me.getReference('hireable-checkbox')?.checked ||
+                me.getReference('hide-automation-checkbox')?.checked;
+
+        if (resetButton) {
+            resetButton.disabled = !hasActiveFilter
+        }
     }
 
     /**

@@ -13,6 +13,16 @@ class MainContainerStateProvider extends StateProvider {
          */
         className: 'DevIndex.view.home.MainContainerStateProvider',
         /**
+         * @member {Object} data
+         */
+        data: {
+            /**
+             * Active contribution metric mode (`'total'`, `'public'`, `'private'`, or `'commits'`).
+             * @member {String} data.dataMode='total'
+             */
+            dataMode: 'total'
+        },
+        /**
          * @member {Object} stores
          */
         stores: {

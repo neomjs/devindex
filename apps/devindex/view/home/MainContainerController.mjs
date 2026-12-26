@@ -50,11 +50,12 @@ class MainContainerController extends Controller {
     }
 
     /**
-     * @param {Object} data
+     * @summary Updates the shared `dataMode` state so both the grid and status toolbar stay in sync.
+     * @param {Object} data Radio change payload containing the newly selected mode.
      */
     onDataModeChange(data) {
         if (data.value) { // Radio group: only react to the newly checked item
-            this.getReference('grid').dataMode = data.component.dataMode
+            this.setState('dataMode', data.component.dataMode)
         }
     }
 

@@ -1,6 +1,22 @@
 import BaseGridContainer from '../../../../node_modules/neo.mjs/src/grid/Container.mjs';
 import Heuristics        from './component/Heuristics.mjs';
 
+const DATA_MODE_PREFIXES = {
+    commits: 'c',
+    private: 'p',
+    public : 'pu',
+    total  : ''
+};
+
+const DATA_MODE_TOTAL_FIELDS = {
+    commits: 'totalCommits',
+    private: 'totalPrivateContributions',
+    public : 'totalPublicContributions',
+    total  : 'totalContributions'
+};
+
+const TOTAL_CONTRIBUTION_FIELDS = new Set(Object.values(DATA_MODE_TOTAL_FIELDS));
+
 const regexYearColumn = /^(c|p|pu)?y\d{4}$/;
 
 /**
@@ -70,20 +86,17 @@ class GridContainer extends BaseGridContainer {
 
     /**
      * @summary Remaps dynamic column fields and active sort property for the selected contribution mode and repaints mounted cells.
-     * @param {String} value
-     * @param {String} oldValue
+     * @param {String} value    Selected contribution mode.
+     * @param {String} oldValue Previous contribution mode.
      */
     afterSetDataMode(value, oldValue) {
         if (oldValue === undefined) return;
 
-        let me              = this,
-            {footerToolbar} = me,
-            {store}         = me,
-            activeSorter    = store.sorters?.[0];
-
-        if (footerToolbar) {
-            footerToolbar.dataMode = value
-        }
+        let me           = this,
+            {store}      = me,
+            activeSorter = store?.sorters?.[0],
+            prefix       = DATA_MODE_PREFIXES[value] ?? '',
+            totalField   = DATA_MODE_TOTAL_FIELDS[value] ?? DATA_MODE_TOTAL_FIELDS.total;
 
         // 1. Update Column DataFields & Components
         me.columns.items.forEach(column => {
@@ -92,57 +105,12 @@ class GridContainer extends BaseGridContainer {
 
             if (regexYearColumn.test(dataField)) {
                 // Switch between 'y2020', 'cy2020', 'py2020', 'puy2020'
-                let year   = dataField.slice(-4),
-                    prefix = '';
-
-                if (value === 'commits') {
-                    prefix = 'c'
-                } else if (value === 'private') {
-                    prefix = 'p'
-                } else if (value === 'public') {
-                    prefix = 'pu'
-                }
-
-                newDataField = prefix + 'y' + year
-            } else if (['totalContributions', 'totalCommits', 'totalPrivateContributions', 'totalPublicContributions'].includes(dataField)) {
-                switch (value) {
-                    case 'commits':
-                        newDataField = 'totalCommits';
-                        break;
-                    case 'private':
-                        newDataField = 'totalPrivateContributions';
-                        break;
-                    case 'public':
-                        newDataField = 'totalPublicContributions';
-                        break;
-                    default:
-                        newDataField = 'totalContributions';
-                        break
-                }
+                newDataField = prefix + 'y' + dataField.slice(-4)
+            } else if (TOTAL_CONTRIBUTION_FIELDS.has(dataField)) {
+                newDataField = totalField
             } else if (dataField === 'activity') {
-                // Update Sparkline Component to read from correct prefix
-                column.component = ({record}) => {
-                    const
-                        data    = [],
-                        endYear = new Date().getFullYear();
-
-                    for (let i = 2010; i <= endYear; i++) {
-                        let yearVal = 0;
-
-                        if (value === 'commits') {
-                            yearVal = record[`cy${i}`] || 0
-                        } else if (value === 'private') {
-                            yearVal = record[`py${i}`] || 0
-                        } else if (value === 'public') {
-                            yearVal = record[`puy${i}`] || 0
-                        } else {
-                            yearVal = record[`y${i}`] || 0
-                        }
-
-                        data.push(yearVal)
-                    }
-                    return {values: data}
-                }
+                // Update Sparkline Component to read from correct prefix while keeping usePulse binding
+                column.component = me.createActivitySparklineComponent(value)
             }
 
             if (newDataField && newDataField !== dataField) {
@@ -156,32 +124,9 @@ class GridContainer extends BaseGridContainer {
             let {property} = activeSorter;
 
             if (regexYearColumn.test(property)) {
-                let year   = property.slice(-4),
-                    prefix = '';
-
-                if (value === 'commits') {
-                    prefix = 'c'
-                } else if (value === 'private') {
-                    prefix = 'p'
-                } else if (value === 'public') {
-                    prefix = 'pu'
-                }
-                activeSorter.property = prefix + 'y' + year
-            } else if (['totalContributions', 'totalCommits', 'totalPrivateContributions', 'totalPublicContributions'].includes(property)) {
-                switch (value) {
-                    case 'commits':
-                        activeSorter.property = 'totalCommits';
-                        break;
-                    case 'private':
-                        activeSorter.property = 'totalPrivateContributions';
-                        break;
-                    case 'public':
-                        activeSorter.property = 'totalPublicContributions';
-                        break;
-                    default:
-                        activeSorter.property = 'totalContributions';
-                        break
-                }
+                activeSorter.property = prefix + 'y' + property.slice(-4)
+            } else if (TOTAL_CONTRIBUTION_FIELDS.has(property)) {
+                activeSorter.property = totalField
             }
         }
 
@@ -250,18 +195,7 @@ class GridContainer extends BaseGridContainer {
                 width      : 160,
                 type       : 'sparkline',
                 useBindings: true,
-                component  : ({record}) => {
-                    const data = [];
-                    // Iterate from 2010 to endYear
-                    for (let i = 2010; i <= endYear; i++) {
-                        data.push(record[`y${i}`] || 0)
-                    }
-
-                    return {
-                        bind  : {usePulse: data => data.animateGridVisuals},
-                        values: data
-                    }
-                }
+                component  : this.createActivitySparklineComponent()
             }, {
                 type          : 'iconLink',
                 dataField     : 'topRepo',
@@ -378,12 +312,37 @@ class GridContainer extends BaseGridContainer {
     }
 
     /**
+     * @summary Builds the Sparkline column's `component` factory for a contribution mode while preserving `usePulse` binding.
+     * @param {String} [dataMode=this.dataMode] Contribution mode (`'total'`, `'public'`, `'private'`, or `'commits'`).
+     * @returns {Function} Cell component config factory returning `{bind, values}`.
+     */
+    createActivitySparklineComponent(dataMode=this.dataMode) {
+        let prefix = DATA_MODE_PREFIXES[dataMode] ?? '';
+
+        return ({record}) => {
+            let data    = [],
+                endYear = new Date().getFullYear(),
+                i       = 2010;
+
+            for (; i <= endYear; i++) {
+                data.push(record[`${prefix}y${i}`] || 0)
+            }
+
+            return {
+                bind  : {usePulse: data => data.animateGridVisuals},
+                values: data
+            }
+        }
+    }
+
+    /**
      * @param {Object} opts
      */
     onSortColumn(opts) {
         let me         = this,
             {dataMode} = me,
-            sortOpts   = {...opts};
+            sortOpts   = {...opts},
+            prefix;
 
         if (sortOpts.property === 'topRepo') {
             sortOpts.property = 'topRepoCount';
@@ -392,32 +351,13 @@ class GridContainer extends BaseGridContainer {
         // Intercept sort on year columns to use correct field
         if (dataMode !== 'total') {
             if (regexYearColumn.test(sortOpts.property)) {
-                let year   = sortOpts.property.slice(-4),
-                    prefix = '';
-
-                if (dataMode === 'commits') {
-                    prefix = 'c'
-                } else if (dataMode === 'private') {
-                    prefix = 'p'
-                } else if (dataMode === 'public') {
-                    prefix = 'pu'
-                }
+                prefix = DATA_MODE_PREFIXES[dataMode] ?? '';
 
                 if (prefix) {
-                    sortOpts.property = prefix + 'y' + year
+                    sortOpts.property = prefix + 'y' + sortOpts.property.slice(-4)
                 }
             } else if (sortOpts.property === 'totalContributions') {
-                switch (dataMode) {
-                    case 'commits':
-                        sortOpts.property = 'totalCommits';
-                        break;
-                    case 'private':
-                        sortOpts.property = 'totalPrivateContributions';
-                        break;
-                    case 'public':
-                        sortOpts.property = 'totalPublicContributions';
-                        break;
-                }
+                sortOpts.property = DATA_MODE_TOTAL_FIELDS[dataMode] ?? sortOpts.property
             }
         }
 

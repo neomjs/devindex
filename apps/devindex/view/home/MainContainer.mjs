@@ -45,13 +45,20 @@ class MainContainer extends Container {
             reference: 'grid-wrapper',
             items    : [{
                 module   : GridContainer,
-                bind     : {store: 'stores.contributors'},
-                reference: 'grid',
-                flex     : 1
+                bind     : {
+                    dataMode: data => data.dataMode,
+                    store   : 'stores.contributors'
+                },
+                flex     : 1,
+                reference: 'grid'
             }, {
-                module: StatusToolbar,
-                bind     : {store: 'stores.contributors'},
-                flex  : 'none'
+                module   : StatusToolbar,
+                bind     : {
+                    dataMode: data => data.dataMode,
+                    store   : 'stores.contributors'
+                },
+                flex     : 'none',
+                reference: 'status-toolbar'
             }]
         }, {
             module   : ControlsContainer,

@@ -2,11 +2,13 @@ import {test, expect}                                from '@playwright/test';
 import fs                                            from 'fs';
 import os                                            from 'os';
 import path                                          from 'path';
+import {fileURLToPath}                               from 'url';
 import {ENTRIES, SITE_DATA, assembleSite, entryPage} from '../../../../buildScripts/assemblePagesSite.mjs';
 
 const
-    BUNDLED = ['dist/development', 'dist/production'],
-    ENTRY   = '<!doctype html><html><head><meta charset="UTF-8"><link rel="icon" href="./resources/images/neo_logo_favicon.svg"></head><body><script src="../../src/MicroLoader.mjs" type="module"></script></body></html>';
+    BUNDLED   = ['dist/development', 'dist/production'],
+    ENTRY     = '<!doctype html><html><head><meta charset="UTF-8"><link rel="icon" href="./resources/images/neo_logo_favicon.svg"></head><body><script src="../../src/MicroLoader.mjs" type="module"></script></body></html>',
+    REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 /**
  * @summary A minimal workspace after `build-all`, as `assembleSite` reads it.
@@ -182,5 +184,16 @@ test.describe('buildScripts/assemblePagesSite', () => {
 
     test('a build entry of another shape fails instead of shipping a page that loads nothing', () => {
         expect(() => entryPage(ENTRY.replace('../../src/MicroLoader.mjs', '../src/MicroLoader.mjs'), '../../')).toThrow(/shape changed/)
+    });
+
+    test('workspace build config omits the retired Docs app while keeping docs/public-manifest.json intact', () => {
+        const
+            myApps       = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'buildScripts/myApps.json'), 'utf-8')),
+            manifestPath = path.join(REPO_ROOT, 'docs/public-manifest.json');
+
+        expect(myApps.apps).toEqual(['DevIndex']);
+        expect(fs.existsSync(path.join(REPO_ROOT, 'docs/neo-config.json'))).toBe(false);
+        expect(fs.existsSync(manifestPath)).toBe(true);
+        expect(JSON.parse(fs.readFileSync(manifestPath, 'utf-8'))).toMatchObject({schema: 'public-manifest.v1'})
     })
 });

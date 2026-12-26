@@ -1,7 +1,9 @@
 import Controller      from '../../../node_modules/neo.mjs/src/controller/Component.mjs';
 import {getStartTheme} from '../../../node_modules/neo.mjs/src/util/Theme.mjs';
+import WindowManager   from '../../../node_modules/neo.mjs/src/manager/Window.mjs';
 
 /**
+ * @summary Manages DevIndex viewport routing, persisted preferences, and theme transitions.
  * @class DevIndex.view.ViewportController
  * @extends Neo.controller.Component
  */
@@ -95,16 +97,17 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @summary Loads the opposite theme on demand and switches to it with a circular reveal transition.
-     * @param {Object} [data] Pointer event payload providing optional `clientX`/`clientY` reveal coordinates.
+     * @summary Loads the opposite theme on demand and switches to it via `WindowManager.startReveal()`.
+     * @param {Object} [data] Click event payload providing optional `detail`, `clientX`, and `clientY` reveal coordinates.
      */
     async onSwitchTheme(data) {
-        let me       = this,
-            viewport = me.component,
-            config   = Neo.windowConfigs?.[me.windowId] || Neo.config,
-            oldTheme = viewport.getTheme?.() || viewport.theme || getStartTheme(config) || 'neo-theme-neo-dark',
-            newTheme = oldTheme === 'neo-theme-neo-light' ? 'neo-theme-neo-dark' : 'neo-theme-neo-light',
-            loaded   = true,
+        let me         = this,
+            viewport   = me.component,
+            config     = Neo.windowConfigs?.[me.windowId] || Neo.config,
+            oldTheme   = viewport.getTheme?.() || viewport.theme || getStartTheme(config) || 'neo-theme-neo-dark',
+            newTheme   = oldTheme === 'neo-theme-neo-light' ? 'neo-theme-neo-dark' : 'neo-theme-neo-light',
+            hasPointer = Boolean(data && data.detail !== 0 && data.clientX != null && data.clientY != null),
+            loaded     = true,
             request;
 
         if (config.themes?.length && !config.themes.includes(newTheme)) {
@@ -125,11 +128,13 @@ class ViewportController extends Controller {
             return
         }
 
-        await Neo.main.DomAccess.startViewTransition({
-            delay   : 100,
-            reveal  : {x: data?.clientX, y: data?.clientY},
-            windowId: me.windowId
-        }).catch(() => {});
+        try {
+            await WindowManager.startReveal({
+                delay   : 100,
+                windowId: me.windowId,
+                ...(hasPointer ? {x: data.clientX, y: data.clientY} : {})
+            })
+        } catch {}
 
         if (!me.isDestroyed && me.themeRequest === request) {
             me.setTheme(newTheme)

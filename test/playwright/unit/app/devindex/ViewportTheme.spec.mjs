@@ -1,9 +1,18 @@
+import {setup} from '../../../setup.mjs';
+
+setup({
+    appConfig: {
+        name: 'DevIndexViewportThemeTest'
+    }
+});
+
 import fs                 from 'fs';
 import path               from 'path';
 import {fileURLToPath}    from 'url';
 import Neo                from '../../../../../node_modules/neo.mjs/src/Neo.mjs';
 import                         '../../../../../node_modules/neo.mjs/src/core/_export.mjs';
 import Component          from '../../../../../node_modules/neo.mjs/src/component/Base.mjs';
+import WindowManager      from '../../../../../node_modules/neo.mjs/src/manager/Window.mjs';
 import HeaderToolbar      from '../../../../../apps/devindex/view/HeaderToolbar.mjs';
 import ViewportController from '../../../../../apps/devindex/view/ViewportController.mjs';
 import {expect, test}     from '@playwright/test';
@@ -160,5 +169,222 @@ test('onSwitchTheme toggles cleanly on the first click after a clean light-OS vi
             : delete domAccess.startViewTransition;
         Neo.config.prefersDarkTheme = previousPreference;
         Neo.windowConfigs           = previousConfigs
+    }
+});
+
+/**
+ * Builds an isolated ViewportController stub and records theme-switch side effects.
+ * @param {Object} [options]
+ * @param {String} [options.theme='neo-theme-neo-dark']
+ * @returns {{button: Object, controller: Object, writes: Object[]}}
+ */
+function createSwitchThemeHarness({theme = dark} = {}) {
+    const button     = {set(values) { Object.assign(this, values) }},
+          writes     = [],
+          controller = {
+              component: {
+                  cls      : [],
+                  getTheme : Component.prototype.getTheme,
+                  loadTheme: async () => true,
+                  parent   : null,
+                  theme,
+                  windowId
+              },
+              windowId,
+              getReference: () => button,
+              setTheme    : ViewportController.prototype.setTheme
+          };
+
+    return {button, controller, writes}
+}
+
+test('onSwitchTheme passes pointer coordinates to WindowManager.startReveal and switches theme', async () => {
+    const {button, controller, writes} = createSwitchThemeHarness(),
+          addon                        = Neo.ns('Neo.main.addon', true),
+          previousStorage              = addon.LocalStorage,
+          previousStart                = WindowManager.startReveal,
+          previousConfigs              = Neo.windowConfigs,
+          revealCalls                  = [];
+
+    try {
+        Neo.windowConfigs = {[windowId]: {
+            prefersDarkTheme: true,
+            storedTheme     : null,
+            themes          : [dark, light],
+            url             : {search: ''}
+        }};
+        addon.LocalStorage = {
+            updateLocalStorageItem: value => writes.push(value)
+        };
+        WindowManager.startReveal = async args => {
+            revealCalls.push(args);
+            return true
+        };
+
+        await ViewportController.prototype.onSwitchTheme.call(controller, {
+            detail : 1,
+            clientX: 420,
+            clientY: 80
+        });
+
+        expect(revealCalls).toEqual([{delay: 100, windowId, x: 420, y: 80}]);
+        expect(controller.component.theme).toBe(light);
+        expect(button.iconCls).toBe('fa-solid fa-moon');
+        expect(button.ariaLabel).toBe('Switch to dark theme');
+        expect(writes).toEqual([{key: 'devindexTheme', value: light, windowId}])
+    } finally {
+        addon.LocalStorage        = previousStorage;
+        WindowManager.startReveal = previousStart;
+        Neo.windowConfigs         = previousConfigs
+    }
+});
+
+test('onSwitchTheme omits x and y from WindowManager.startReveal on keyboard activation and switches theme', async () => {
+    const {button, controller, writes} = createSwitchThemeHarness(),
+          addon                        = Neo.ns('Neo.main.addon', true),
+          previousStorage              = addon.LocalStorage,
+          previousStart                = WindowManager.startReveal,
+          previousConfigs              = Neo.windowConfigs,
+          revealCalls                  = [];
+
+    try {
+        Neo.windowConfigs = {[windowId]: {
+            prefersDarkTheme: true,
+            storedTheme     : null,
+            themes          : [dark, light],
+            url             : {search: ''}
+        }};
+        addon.LocalStorage = {
+            updateLocalStorageItem: value => writes.push(value)
+        };
+        WindowManager.startReveal = async args => {
+            revealCalls.push(args);
+            return true
+        };
+
+        await ViewportController.prototype.onSwitchTheme.call(controller, {
+            detail : 0,
+            clientX: 0,
+            clientY: 0
+        });
+
+        expect(revealCalls).toHaveLength(1);
+        expect(revealCalls[0]).toEqual({delay: 100, windowId});
+        expect('x' in revealCalls[0]).toBe(false);
+        expect('y' in revealCalls[0]).toBe(false);
+        expect(controller.component.theme).toBe(light);
+        expect(button.iconCls).toBe('fa-solid fa-moon');
+        expect(button.ariaLabel).toBe('Switch to dark theme');
+        expect(writes).toEqual([{key: 'devindexTheme', value: light, windowId}])
+    } finally {
+        addon.LocalStorage        = previousStorage;
+        WindowManager.startReveal = previousStart;
+        Neo.windowConfigs         = previousConfigs
+    }
+});
+
+test('onSwitchTheme respects Neo.config.prefersReducedMotion through real WindowManager.startReveal and still switches theme', async () => {
+    const {button, controller, writes} = createSwitchThemeHarness(),
+          addon                        = Neo.ns('Neo.main.addon', true),
+          domAccess                    = Neo.ns('Neo.main.DomAccess', true),
+          previousStorage              = addon.LocalStorage,
+          previousTransition           = domAccess.startViewTransition,
+          previousStartReveal          = WindowManager.startReveal,
+          previousConfigs              = Neo.windowConfigs,
+          previousReducedMotion        = Neo.config.prefersReducedMotion,
+          transitionCalls              = [],
+          revealResults                = [];
+
+    try {
+        Neo.config.prefersReducedMotion = true;
+        Neo.windowConfigs = {[windowId]: {
+            prefersDarkTheme: true,
+            storedTheme     : null,
+            themes          : [dark, light],
+            url             : {search: ''}
+        }};
+        addon.LocalStorage = {
+            updateLocalStorageItem: value => writes.push(value)
+        };
+        domAccess.startViewTransition = async payload => {
+            transitionCalls.push(payload);
+            return true
+        };
+        WindowManager.startReveal = async function (...args) {
+            const result = await previousStartReveal.apply(this, args);
+            revealResults.push(result);
+            return result
+        };
+
+        await ViewportController.prototype.onSwitchTheme.call(controller, {
+            detail : 1,
+            clientX: 420,
+            clientY: 80
+        });
+
+        expect(revealResults).toEqual([false]);
+        expect(transitionCalls).toEqual([]);
+        expect(controller.component.theme).toBe(light);
+        expect(button.iconCls).toBe('fa-solid fa-moon');
+        expect(button.ariaLabel).toBe('Switch to dark theme');
+        expect(writes).toEqual([{key: 'devindexTheme', value: light, windowId}])
+    } finally {
+        addon.LocalStorage        = previousStorage;
+        previousTransition
+            ? domAccess.startViewTransition = previousTransition
+            : delete domAccess.startViewTransition;
+        WindowManager.startReveal       = previousStartReveal;
+        Neo.config.prefersReducedMotion = previousReducedMotion;
+        Neo.windowConfigs               = previousConfigs
+    }
+});
+
+test('onSwitchTheme toggles cleanly when WindowManager.startReveal returns false or rejects', async () => {
+    const {button, controller, writes} = createSwitchThemeHarness(),
+          addon                        = Neo.ns('Neo.main.addon', true),
+          previousStorage              = addon.LocalStorage,
+          previousStart                = WindowManager.startReveal,
+          previousConfigs              = Neo.windowConfigs;
+
+    try {
+        Neo.windowConfigs = {[windowId]: {
+            prefersDarkTheme: true,
+            storedTheme     : null,
+            themes          : [dark, light],
+            url             : {search: ''}
+        }};
+        addon.LocalStorage = {
+            updateLocalStorageItem: value => writes.push(value)
+        };
+
+        WindowManager.startReveal = async () => false;
+
+        await ViewportController.prototype.onSwitchTheme.call(controller, {
+            detail : 1,
+            clientX: 420,
+            clientY: 80
+        });
+
+        expect(controller.component.theme).toBe(light);
+        expect(button.iconCls).toBe('fa-solid fa-moon');
+        expect(button.ariaLabel).toBe('Switch to dark theme');
+        expect(writes).toEqual([{key: 'devindexTheme', value: light, windowId}]);
+
+        WindowManager.startReveal = async () => { throw new Error('reveal rejected') };
+
+        await ViewportController.prototype.onSwitchTheme.call(controller, {
+            detail : 1,
+            clientX: 420,
+            clientY: 80
+        });
+
+        expect(controller.component.theme).toBe(dark);
+        expect(button.iconCls).toBe('fa-solid fa-sun');
+        expect(button.ariaLabel).toBe('Switch to light theme');
+        expect(writes.at(-1)).toEqual({key: 'devindexTheme', value: dark, windowId})
+    } finally {
+        addon.LocalStorage        = previousStorage;
+        WindowManager.startReveal = previousStart;
+        Neo.windowConfigs         = previousConfigs
     }
 });

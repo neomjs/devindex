@@ -2,6 +2,7 @@ import {createHash} from 'crypto';
 import fs           from 'fs/promises';
 import Base         from '../node_modules/neo.mjs/src/core/Base.mjs';
 import config       from './config.mjs';
+import {buildManifest} from './manifest.mjs';
 
 /**
  * @summary DevIndex Persistence Layer (JSON File System).
@@ -541,6 +542,11 @@ class Storage extends Base {
             await this.writeAtomic(localPath, text);
         }
 
+        // Adoption bypasses `writeJson`, so the public manifest is emitted here from the exact adopted bytes.
+        if (fetched.users) {
+            await this.writePublicManifest(fetched.users.text);
+        }
+
         console.log(`[Storage] Adopted the published working set (${members.length} files).`)
     }
 
@@ -816,6 +822,18 @@ class Storage extends Base {
     }
 
     /**
+     * @summary Emits the public `manifest.json` beside `users.jsonl` from the exact written bytes.
+     * @param {String|Buffer} content The exact `users.jsonl` bytes
+     * @returns {Promise<void>}
+     * @private
+     */
+    async writePublicManifest(content) {
+        const manifest = buildManifest(content, {maxUsers: config.github.maxUsers});
+
+        await this.writeAtomic(config.paths.manifest, JSON.stringify(manifest, null, 2));
+    }
+
+    /**
      * Writes data to a JSON or JSONL file.
      * @param {String} path
      * @param {*} data
@@ -840,6 +858,10 @@ class Storage extends Base {
         }
 
         await this.writeAtomic(path, content);
+
+        if (path === config.paths.users) {
+            await this.writePublicManifest(content);
+        }
 
         // Recorded here rather than at each call site: the index is written from three places
         // (`saveUsers`, the prune path, and Cleanup's reconciliation), and provenance that only some

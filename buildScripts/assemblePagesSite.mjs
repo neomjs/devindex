@@ -1,8 +1,8 @@
-import {createHash}                   from 'crypto';
 import fs                             from 'fs';
 import path                           from 'path';
 import {spawnSync}                    from 'child_process';
 import {fileURLToPath, pathToFileURL} from 'url';
+import {DEFAULT_MAX_USERS, buildManifest} from '../services/manifest.mjs';
 
 // The directory the learn view's `contentPath` names, relative to the site root
 const LEARN = 'learn';
@@ -96,7 +96,7 @@ document.addEventListener('click', function(event) {
  * @returns {Object} The receipt as written, with `publicBase`, `contentBase`, `entries`, `dataRecords` and
  * `dataDigest` added
  */
-export function assembleSite({root, dataFile, out, publicBase, receipt}) {
+export function assembleSite({root, dataFile, out, publicBase, receipt, maxUsers = DEFAULT_MAX_USERS}) {
     // Without the slash, URL resolution drops the mount's last segment and every base in the receipt leaves the site
     if (!publicBase?.endsWith('/')) {
         throw new Error(`the public base \`${publicBase}\` must end with a slash`)
@@ -104,7 +104,11 @@ export function assembleSite({root, dataFile, out, publicBase, receipt}) {
 
     const
         data    = fs.existsSync(dataFile) ? fs.readFileSync(dataFile) : null,
-        records = data ? data.toString('utf-8').split('\n').filter(line => line.trim()).length : 0,
+        manifest = data ? buildManifest(data, {
+            maxUsers,
+            generatedAt: receipt.publishedAt ?? receipt.dataPublishedAt ?? undefined
+        }) : null,
+        records = manifest?.userCount ?? 0,
         read    = (...file) => fs.readFileSync(path.join(root, ...file), 'utf-8'),
         missing = [
             ...Object.values(ENTRIES).flatMap(entry => [`${entry}index.html`, `${entry}neo-config.json`]),
@@ -136,6 +140,7 @@ export function assembleSite({root, dataFile, out, publicBase, receipt}) {
 
     fs.mkdirSync(path.join(out, SITE_DATA), {recursive: true});
     fs.writeFileSync(path.join(out, SITE_DATA, 'users.jsonl'), data);
+    fs.writeFileSync(path.join(out, SITE_DATA, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
     // `Neo.main.addon.Mermaid` resolves `${basePath}dist/mermaid.mjs` against the site root in every environment,
     // while `build-all` emits the UMD-free bundle under `node_modules/neo.mjs/dist/mermaid.mjs`.
@@ -157,8 +162,8 @@ export function assembleSite({root, dataFile, out, publicBase, receipt}) {
     const written = {
         ...receipt,
         contentBase: new URL(`${LEARN}/`, publicBase).href,
-        dataDigest : createHash('sha256').update(data).digest('hex'),
-        dataRecords: records,
+        dataDigest : manifest.sha256,
+        dataRecords: manifest.userCount,
         entries    : Object.fromEntries(Object.entries(ENTRIES).map(([build, entry]) => [build, new URL(entry, publicBase).href])),
         publicBase
     };

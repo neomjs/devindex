@@ -1,6 +1,46 @@
 # DevIndex Contributing Guide
 
-Thank you for your interest in contributing to **DevIndex** (`neomjs/devindex`).
+[DevIndex](README.md) shows the history of open-source contributions on GitHub in a Neo.mjs data grid.
+
+We welcome your contribution. We design meaningful issues, research the problem, plan epics, describe acceptance criteria, and review and validate the changes. For us, this often costs more than writing the code ourselves. We make that investment because we want people and agents to learn, use Neo, help improve it, and become part of the community.
+
+**Our tickets are for somebody who grows with them:** a student, somebody looking for their first or their next job, everybody who is curious how an application engine or a team of AI agents works on the inside. You get a real problem in a real system, a review that gives its reasons, and a merged pull request you can show.
+
+## Your first ticket in four steps
+
+1. Pick a free [good first issue](https://github.com/neomjs/devindex/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+label%3A%22good+first+issue%22).
+2. Let your agent read the ticket: how big is it, and does somebody have it already?
+3. Comment `/claim` once, and the bot puts your name on it.
+4. If it names somebody else, take another one.
+
+**You can work with or without an agent.** Check the assignee, recent comments and linked pull requests before
+starting. Ask on the issue if anything is missing. A good first issue can still take substantial work.
+
+**In this repository**, you can hold one open curated claim, or two after five merged pull requests across the public
+`neomjs` repositories. Within **24 hours** of your accepted claim comment, link a substantive pull request and
+mark it ready for review, even if you started with a draft. Our review time doesn’t count against you.
+
+## Rules from 1 January 2027, 00:00 UTC
+
+[These rules](https://github.com/neomjs/neo/issues/25428) keep the local limit above and preserve the original
+terms of earlier claims and pull requests.
+
+We can prepare only so many tickets a week, and these limits keep some of them free for the next person who comes.
+
+- Across all public `neomjs` repositories, you can take **three tickets in any 24 hours** and have **three open at once**.
+  An accepted claim and its pull request count once, while bug reports, ideas and more work on your open pull request never count.
+- We reserve `good first issue` for people with fewer than five merges across those repositories when we accept
+  the claim, so after five choose `help wanted` (becoming `help appreciated`) without the newcomer label.
+- An eligible pull request can claim a free ticket, and a maintainer can count a fix for a bug you found yourself as a claim.
+- A maintainer starts tests on your first pull request and on protected files, with up to three eligible pushes per
+  pull request in any 24 hours qualifying for automatic tests after your first merge.
+- If you’re over the limit, tests and review wait without reserving the ticket until you comment `/claim` on your
+  pull request when eligible, even if it closed after seven days of waiting for you.
+- The bot explains refusals once per ticket and at most twice in any 24 hours before switching to reactions, and
+  two maintainers can pause an account with a public reason.
+- Two maintainers can publicly exempt a **regular** from just the two limits of three for up to a year when one
+  proposes and the other approves a contribution that helped someone else, such as a bug report that led to a fix
+  or an argument that changed a design (merged code alone doesn’t qualify).
 
 This repository owns the DevIndex web application (`apps/devindex/`) and Data Factory (`services/`, `buildScripts/`).
 Issues with the Neo.mjs UI engine itself belong in [`neomjs/neo`](https://github.com/neomjs/neo/issues), and opt-in or
@@ -49,10 +89,7 @@ This repository follows the canonical Neo.mjs **24-hour contributor claim policy
 claim-responder workflow ([canonical policy in `neomjs/neo` `CONTRIBUTING.md`](https://github.com/neomjs/neo/blob/dev/CONTRIBUTING.md),
 governed by [`neomjs/neo-agent-brain` ADR 0043](https://github.com/neomjs/neo-agent-brain/blob/dev/learn/agentos/decisions/0043-capacity-aware-runway-reviewer-routing-and-fair-claims.md)).
 
-1. **Finding an issue:** Start with an open curated issue labelled
-   [`good first issue`](https://github.com/neomjs/devindex/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
-   or [`help wanted`](https://github.com/neomjs/devindex/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
-   Curated issues are already approved and ready to claim immediately.
+1. For other ready work, see [help wanted](https://github.com/neomjs/devindex/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 2. **Every pull request needs an issue:** For a bug or feature without an existing ticket, open an issue in
    [`neomjs/devindex/issues`](https://github.com/neomjs/devindex/issues) first. If you want to fix a bug you reported,
    say so and wait for a maintainer to validate the report, confirm scope, and assign it before starting work.
@@ -115,3 +152,5 @@ governed by [`neomjs/neo-agent-brain` ADR 0043](https://github.com/neomjs/neo-ag
 
 For full cross-repository contributor guidelines (including maintainer PR collaboration, standing rungs, and badges),
 see the [canonical Neo.mjs Contributing Guide](https://github.com/neomjs/neo/blob/dev/CONTRIBUTING.md).
+
+**A star helps.** If you like Neo, a GitHub star helps others find it. It is optional, and nothing here depends on it.

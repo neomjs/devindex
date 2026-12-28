@@ -115,7 +115,9 @@ test.describe('DevIndex Storage — hydrating the published working set', () => 
      * @param {Function} [options.member]    `({file}) => ({ok, status, text})` for each member
      * @returns {Object[]} recorded `{url}` entries
      */
-    const stubNetwork = ({manifest = null, member = () => ({ok: true, status: 200, text: 'x'})} = {}) => {
+    const USERS_TEXT = '{"l":"a"}\n',
+          memberText = file => file === 'users.jsonl' ? USERS_TEXT : 'x',
+          stubNetwork = ({manifest = null, member = ({file}) => ({ok: true, status: 200, text: memberText(file)})} = {}) => {
         const calls = [];
 
         globalThis.fetch = async (url, init) => {
@@ -129,7 +131,7 @@ test.describe('DevIndex Storage — hydrating the published working set', () => 
                     : {ok: true, status: 200, text: async () => JSON.stringify(manifest)};
             }
 
-            const {ok = true, status = 200, text = 'x', throws} = member({file});
+            const {ok = true, status = 200, text = memberText(file), throws} = member({file});
 
             if (throws) throw new Error(throws);
 
@@ -201,10 +203,10 @@ test.describe('DevIndex Storage — hydrating the published working set', () => 
 
         // Every member matches except one, so the ONLY thing failing the set is the comparison —
         // not a transport error, not a missing file.
-        members.forEach(({key}) => {digests[key] = Storage.digestOf('ok')});
+        members.forEach(({key, file}) => {digests[key] = Storage.digestOf(memberText(file))});
         digests[members[0].key] = 'deadbeefdeadbeefdeadbeef';
 
-        stubNetwork({manifest: {digests}, member: () => ({text: 'ok'})});
+        stubNetwork({manifest: {digests}});
 
         await Storage.hydrateWorkingSet();
 
@@ -214,13 +216,13 @@ test.describe('DevIndex Storage — hydrating the published working set', () => 
     test('a manifest whose digests all match IS adopted, so the mismatch case above is not vacuous', async () => {
         const digests = {};
 
-        Storage.workingSetMembers().forEach(({key}) => {digests[key] = Storage.digestOf('ok')});
+        Storage.workingSetMembers().forEach(({key, file}) => {digests[key] = Storage.digestOf(memberText(file))});
 
-        stubNetwork({manifest: {digests}, member: () => ({text: 'ok'})});
+        stubNetwork({manifest: {digests}});
 
         await Storage.hydrateWorkingSet();
 
-        expect(writes.length, 'a verified set adopts every member').toBe(Storage.workingSetMembers().length)
+        expect(writes.length, 'a verified set adopts every member plus the public manifest').toBe(Storage.workingSetMembers().length + 1)
     });
 
     test('absence of a manifest is not mismatch — the set is adopted, and the warning says it is unverified', async () => {
@@ -230,12 +232,12 @@ test.describe('DevIndex Storage — hydrating the published working set', () => 
         console.warn = (...args) => warnings.push(args.join(' '));
 
         try {
-            stubNetwork({manifest: null, member: () => ({text: 'ok'})});
+            stubNetwork({manifest: null});
 
             await Storage.hydrateWorkingSet();
 
             expect(writes.length, 'a deployment with nothing published still hydrates')
-                .toBe(Storage.workingSetMembers().length);
+                .toBe(Storage.workingSetMembers().length + 1);
             expect(warnings.join('\n'), 'and it says so, loudly, rather than adopting silently')
                 .toContain('UNVERIFIED')
         } finally {
@@ -281,12 +283,12 @@ test.describe('DevIndex Storage — hydrating the published working set', () => 
     test('a run holding the store credentials reads the store it publishes to, authenticated and verified', async () => {
         const digests = {};
 
-        Storage.workingSetMembers().forEach(({key}) => {digests[key] = Storage.digestOf('ok')});
+        Storage.workingSetMembers().forEach(({key, file}) => {digests[key] = Storage.digestOf(memberText(file))});
 
         process.env.DEVINDEX_PUBLISH_BUCKET = 'gs://neomjs-middleware-dist/devindex';
         process.env.DEVINDEX_STORE_TOKEN    = 'short-lived';
 
-        const calls = stubNetwork({manifest: {digests}, member: () => ({text: 'ok'})});
+        const calls = stubNetwork({manifest: {digests}});
 
         await Storage.hydrateWorkingSet();
 
@@ -295,7 +297,7 @@ test.describe('DevIndex Storage — hydrating the published working set', () => 
             expect(init.headers.Authorization).toBe('Bearer short-lived')
         });
 
-        expect(writes.length, 'the verified set is adopted').toBe(Storage.workingSetMembers().length)
+        expect(writes.length, 'the verified set is adopted').toBe(Storage.workingSetMembers().length + 1)
     });
 
     test('a store that never published is seeded once from the public copy, and the log says so', async () => {
@@ -307,7 +309,7 @@ test.describe('DevIndex Storage — hydrating the published working set', () => 
             process.env.DEVINDEX_PUBLISH_BUCKET = 'gs://neomjs-middleware-dist/devindex';
             process.env.DEVINDEX_STORE_TOKEN    = 'short-lived';
 
-            const calls     = stubNetwork({manifest: null, member: () => ({text: 'ok'})}),
+            const calls     = stubNetwork({manifest: null}),
                   {baseUrl} = config.publishedWorkingSet;
 
             await Storage.hydrateWorkingSet();
@@ -315,7 +317,7 @@ test.describe('DevIndex Storage — hydrating the published working set', () => 
             expect(calls[0].url.startsWith('https://storage.googleapis.com/'), 'the store is asked first').toBe(true);
             calls.slice(1).forEach(({url}) => expect(url.startsWith(baseUrl), `then the public copy: ${url}`).toBe(true));
             expect(warnings.join('\n')).toContain('seeding once from');
-            expect(writes.length, 'the seed is adopted').toBe(Storage.workingSetMembers().length)
+            expect(writes.length, 'the seed is adopted').toBe(Storage.workingSetMembers().length + 1)
         } finally {
             console.warn = originalWarn
         }

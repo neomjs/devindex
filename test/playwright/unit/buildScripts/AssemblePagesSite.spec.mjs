@@ -113,6 +113,17 @@ test.describe('buildScripts/assemblePagesSite', () => {
         }
 
         expect(page('apps/devindex/resources/data/users.jsonl')).toBe('{"l":"a"}\n{"l":"b"}\n');
+
+        const manifest = JSON.parse(page('apps/devindex/resources/data/manifest.json'));
+
+        expect(manifest).toMatchObject({
+            schemaVersion: 1,
+            sha256       : receipt.dataDigest,
+            byteLength   : Buffer.byteLength('{"l":"a"}\n{"l":"b"}\n', 'utf-8'),
+            userCount    : receipt.dataRecords,
+            rankCutoffTc : null
+        });
+        expect(manifest.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
         expect(fs.existsSync(path.join(out, 'learn/tree.json'))).toBe(true);
         expect(fs.existsSync(path.join(out, 'resources/images/logo.svg'))).toBe(true);
         expect(fs.existsSync(path.join(out, 'resources/theme-map.json'))).toBe(true);
@@ -155,9 +166,29 @@ test.describe('buildScripts/assemblePagesSite', () => {
             expect(fs.existsSync(path.join(options.out, build, 'apps/devindex/resources/images/logo.svg'))).toBe(true)
         }
 
-        expect(fs.readdirSync(path.join(options.out, SITE_DATA))).toEqual(['users.jsonl']);
+        expect(fs.readdirSync(path.join(options.out, SITE_DATA))).toEqual(['manifest.json', 'users.jsonl']);
         expect(fs.readFileSync(path.join(options.out, SITE_DATA, 'users.jsonl'), 'utf-8')).toBe('{"l":"a"}\n');
         expect(fs.existsSync(path.join(options.out, 'apps/devindex/resources/images/logo.svg'))).toBe(true)
+    });
+
+    test('manifest.json agrees with the receipt and the published bytes, including a non-ASCII login and a rank cutoff', () => {
+        const
+            users    = '{"l":"José","tc":2400}\n{"l":"ada","tc":1900}\n',
+            options  = {...fixture(users), maxUsers: 2, receipt: {commit: 'abc123', publishedAt: '2026-12-28T00:00:00.000Z'}},
+            receipt  = assembleSite(options),
+            manifest = JSON.parse(fs.readFileSync(path.join(options.out, SITE_DATA, 'manifest.json'), 'utf-8')),
+            written  = fs.readFileSync(path.join(options.out, SITE_DATA, 'users.jsonl'));
+
+        expect(manifest).toEqual({
+            schemaVersion: 1,
+            generatedAt  : '2026-12-28T00:00:00.000Z',
+            sha256       : receipt.dataDigest,
+            byteLength   : written.length,
+            userCount    : receipt.dataRecords,
+            rankCutoffTc : 1900
+        });
+        expect(manifest.byteLength).toBeGreaterThan(users.length);
+        expect(receipt.dataRecords).toBe(2)
     });
 
     test('a workspace missing a required build or asset refuses the site before anything is written', () => {

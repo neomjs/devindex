@@ -2,6 +2,7 @@ import fs                from 'fs/promises';
 import path              from 'path';
 import { fileURLToPath } from 'url';
 import Base              from '../node_modules/neo.mjs/src/core/Base.mjs';
+import {DEFAULT_MAX_USERS} from './manifest.mjs';
 
 const __filename  = fileURLToPath(import.meta.url);
 const __dirname   = path.dirname(__filename);
@@ -71,7 +72,7 @@ const defaultConfig = {
          *
          * @type {number}
          */
-        maxUsers: 50000
+        maxUsers: DEFAULT_MAX_USERS
     },
 
     /**
@@ -122,6 +123,13 @@ const defaultConfig = {
          * @type {string}
          */
         users: path.resolve(projectRoot, 'apps/devindex/resources/data/users.jsonl'),
+
+        /**
+         * Public manifest describing the exact `users.jsonl` bytes (digest, byte length, record count,
+         * snapshot rank cutoff). Shipped beside `users.jsonl` on GitHub Pages.
+         * @type {string}
+         */
+        manifest: path.resolve(projectRoot, 'apps/devindex/resources/data/manifest.json'),
 
         /**
          * The backend discovery index (formerly users.json).

@@ -3,6 +3,7 @@ import path         from 'path';
 import Neo          from '../node_modules/neo.mjs/src/Neo.mjs';
 import * as core    from '../node_modules/neo.mjs/src/core/_export.mjs';
 import config       from '../services/config.mjs';
+import {buildManifest} from '../services/manifest.mjs';
 import {SITE_DATA}  from './assemblePagesSite.mjs';
 
 /**
@@ -84,15 +85,21 @@ async function run() {
     // in place. A half-written JSONL parses as far as its last complete line and would present as
     // missing contributors rather than as a failed download.
     const
-        buffer   = Buffer.from(await response.arrayBuffer()),
-        tempPath = `${targetPath}.tmp`;
+        buffer     = Buffer.from(await response.arrayBuffer()),
+        tempPath   = `${targetPath}.tmp`,
+        manifest   = buildManifest(buffer, {maxUsers: config.github.maxUsers}),
+        manifestPath = config.paths.manifest,
+        manifestTemp = `${manifestPath}.tmp`;
 
     fs.mkdirSync(path.dirname(targetPath), {recursive: true});
+    fs.mkdirSync(path.dirname(manifestPath), {recursive: true});
     fs.writeFileSync(tempPath, buffer);
+    fs.writeFileSync(manifestTemp, JSON.stringify(manifest, null, 2));
     fs.renameSync(tempPath, targetPath);
+    fs.renameSync(manifestTemp, manifestPath);
 
     const
-        lines = buffer.toString('utf-8').split('\n').filter(line => line.trim()).length,
+        lines = manifest.userCount,
         mib   = (buffer.length / 1024 / 1024).toFixed(1);
 
     console.log(`[devindex-data] Fetched ${lines.toLocaleString('en-US')} contributor records (${mib} MiB) to ${path.relative(process.cwd(), targetPath)}.`)

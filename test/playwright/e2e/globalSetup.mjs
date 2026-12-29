@@ -27,14 +27,17 @@ const execFileAsync = promisify(execFile),
  * The same standalone reasoning the unit config records for itself, one layer down.
  */
 export default async function globalSetup() {
-    if (fs.existsSync(CSS_ROOT) && fs.readdirSync(CSS_ROOT).length > 0) {
+    if (fs.existsSync(path.join(CSS_ROOT, 'theme-neo/apps/devindex/home/GridContainer.css')) &&
+        fs.existsSync(path.join(CSS_ROOT, 'theme-neo/apps/devindex/home/ControlsContainer.css')) &&
+        fs.existsSync(path.join(CSS_ROOT, 'theme-neo/apps/devindex/HeaderToolbar.css'))) {
         return
     }
 
     // `npm run build-themes` prompts interactively and cannot be scripted; the flags below are the
-    // non-interactive form of the same build.
+    // non-interactive form of the same build. Do not pass -f: that builds only the
+    // Engine roots and drops app-local heatmap and header value sheets.
     await execFileAsync('node', [
-        './node_modules/neo.mjs/buildScripts/build/themes.mjs', '-f', '-n', '-e', 'dev', '-t', 'all'
+        './node_modules/neo.mjs/buildScripts/build/themes.mjs', '-n', '-e', 'dev', '-t', 'all'
     ], {cwd: REPO_ROOT, maxBuffer: 32 * 1024 * 1024})
 }
 

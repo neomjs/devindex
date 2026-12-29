@@ -1,0 +1,7 @@
+:where(.neo-theme-neo-light) {
+    --devindex-header-shadow: 0 5px 10px rgba(0,0,0,.3);
+}
+
+:where(.neo-theme-neo-dark) {
+    --devindex-header-shadow: 0 5px 10px rgba(0,0,0,.5);
+}

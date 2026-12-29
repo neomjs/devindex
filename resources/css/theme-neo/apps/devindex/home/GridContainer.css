@@ -1,0 +1,55 @@
+:where(.neo-theme-neo-light) {
+    --devindex-stop-stream-button-color: #d73a4a;
+
+    .devindex-grid-container {
+        --heatmap-bg-0: rgba(14, 233, 175, 0.05);
+        --heatmap-text-0: rgba(0, 0, 0, 0.5);
+
+        --heatmap-bg-1: rgba(14, 233, 175, 0.15);
+        --heatmap-text-1: #000;
+
+        --heatmap-bg-2: rgba(14, 233, 175, 0.35);
+        --heatmap-text-2: #000;
+        --heatmap-shadow-2: none;
+
+        --heatmap-bg-3: rgba(14, 233, 175, 0.65);
+        --heatmap-text-3: #fff;
+        --heatmap-shadow-3: 0 1px 2px rgba(0, 0, 0, 0.8);
+
+        --devindex-website-color      : var(--neo-color-text-brand);
+        --devindex-website-hover-color: var(--neo-color-text-accent);
+
+        --devindex-linkedin-color      : #0077b5;
+        --devindex-linkedin-hover-color: #005582;
+
+        --devindex-hireable-color: var(--neo-color-text-success);
+    }
+}
+
+:where(.neo-theme-neo-dark) {
+    --devindex-stop-stream-button-color: #ff4d4d;
+
+    .devindex-grid-container {
+        --heatmap-bg-0: rgba(14, 233, 175, 0.05);
+        --heatmap-text-0: rgba(255, 255, 255, 0.5);
+
+        --heatmap-bg-1: rgba(14, 233, 175, 0.15);
+        --heatmap-text-1: #fff;
+
+        --heatmap-bg-2: rgba(14, 233, 175, 0.35);
+        --heatmap-text-2: #fff;
+        --heatmap-shadow-2: 0 1px 2px rgba(0, 0, 0, 0.5);
+
+        --heatmap-bg-3: rgba(14, 233, 175, 0.65);
+        --heatmap-text-3: #fff;
+        --heatmap-shadow-3: 0 1px 2px rgba(0, 0, 0, 0.8);
+
+        --devindex-website-color      : var(--neo-color-text-brand);
+        --devindex-website-hover-color: var(--neo-color-text-accent);
+
+        --devindex-linkedin-color      : #0077b5;
+        --devindex-linkedin-hover-color: #298dcd;
+
+        --devindex-hireable-color: var(--neo-color-text-success);
+    }
+}

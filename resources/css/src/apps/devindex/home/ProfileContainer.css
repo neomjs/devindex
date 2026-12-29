@@ -39,7 +39,7 @@
             }
 
             .profile-login {
-                color      : var(--sem-color-text-neutral-subdued);
+                color      : var(--neo-color-text-subtle);
                 font-size  : 0.9em;
                 line-height: 1.2;
                 word-break : break-all;
@@ -87,7 +87,7 @@
     }
 
     .profile-placeholder {
-        color     : var(--sem-color-text-neutral-subdued);
+        color     : var(--neo-color-text-subtle);
         flex      : none;
         font-style: italic;
         margin    : 1em;

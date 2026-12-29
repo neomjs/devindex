@@ -1,0 +1,63 @@
+.devindex-observatory-dialog.neo-dialog {
+    .devindex-observatory-body {
+        display       : flex;
+        flex          : 1;
+        flex-direction: column;
+        gap           : var(--neo-space-4);
+        min-height    : 0;
+        overflow-y    : auto;
+        padding       : var(--neo-space-4);
+    }
+
+    .devindex-observatory-metrics,
+    .devindex-observatory-section {
+        display       : flex;
+        flex-direction: column;
+        gap           : var(--neo-space-2);
+    }
+
+    .devindex-observatory-metric {
+        display        : flex;
+        gap            : var(--neo-space-3);
+        justify-content: space-between;
+    }
+
+    .devindex-observatory-metric-label {
+        color: var(--neo-color-text-muted);
+    }
+
+    .devindex-observatory-metric-value {
+        color      : var(--neo-color-text-default);
+        font-family: var(--neo-font-family-mono);
+        font-weight: 600;
+    }
+
+    .devindex-observatory-source {
+        color    : var(--neo-color-text-subtle);
+        font-size: var(--neo-font-size-caption);
+    }
+
+    .devindex-observatory-heading {
+        color    : var(--neo-color-text-strong);
+        font-size: var(--neo-font-size-heading-3);
+        margin   : 0;
+    }
+
+    .devindex-observatory-copy {
+        color      : var(--neo-color-text-default);
+        line-height: 1.5;
+        margin     : 0;
+    }
+
+    .devindex-observatory-links,
+    .devindex-observatory-actions {
+        display  : flex;
+        flex-wrap: wrap;
+        gap      : var(--neo-space-2);
+    }
+
+    .devindex-observatory-actions {
+        border-top : 1px solid var(--neo-color-border-default);
+        padding-top: var(--neo-space-4);
+    }
+}

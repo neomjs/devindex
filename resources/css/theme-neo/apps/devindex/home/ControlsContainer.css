@@ -1,0 +1,13 @@
+:where(.neo-theme-neo-light) {
+    --devindex-tab-indicator-bg      : #3E63DD;
+    --devindex-tab-text-color        : #fff;
+    --devindex-tab-text-color-pressed: #fff;
+    --devindex-tab-toolbar-bg        : #5d83a7;
+}
+
+:where(.neo-theme-neo-dark) {
+    --devindex-tab-indicator-bg      : var(--neo-color-background-accent);
+    --devindex-tab-text-color        : var(--neo-color-text-default);
+    --devindex-tab-text-color-pressed: var(--neo-color-text-accent);
+    --devindex-tab-toolbar-bg        : var(--neo-color-background-accent-subtle);
+}

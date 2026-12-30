@@ -44,6 +44,10 @@ class HeaderToolbar extends Toolbar {
             route   : '/home',
             text    : 'DevIndex'
         }, '->', {
+            reference: 'analytics-button',
+            route    : '/analytics',
+            text     : 'Analytics'
+        }, {
             reference: 'learn-button',
             route    : '/learn',
             text     : 'Learn'

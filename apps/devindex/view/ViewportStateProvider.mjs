@@ -1,6 +1,8 @@
+import Contributors  from '../store/Contributors.mjs';
 import StateProvider from '../../../node_modules/neo.mjs/src/state/Provider.mjs';
 
 /**
+ * @summary Root state provider for DevIndex managing shared viewport preferences and the singleton `contributors` store.
  * @class DevIndex.view.ViewportStateProvider
  * @extends Neo.state.Provider
  */
@@ -32,6 +34,16 @@ class ViewportStateProvider extends StateProvider {
              * @member {String|null} data.size
              */
             size: null
+        },
+        /**
+         * @member {Object} stores
+         * @reactive
+         */
+        stores: {
+            contributors: {
+                module  : Contributors,
+                autoLoad: false
+            }
         }
     }
 }

@@ -100,6 +100,26 @@ class StatusToolbar extends Toolbar {
     }
 
     /**
+     * @summary Syncs labels and streaming chrome when a store binds after construction.
+     * @param {Neo.data.Store|null} value
+     * @param {Neo.data.Store|null} oldValue
+     * @protected
+     */
+    afterSetStore(value, oldValue) {
+        if (this.isConstructed && value) {
+            this.syncFromStore()
+        }
+    }
+
+    /**
+     * @summary Hydrates counts and streaming visibility from an already-bound store once child items exist.
+     */
+    onConstructed() {
+        super.onConstructed();
+        this.syncFromStore()
+    }
+
+    /**
      *
      */
     onStopButtonClick() {
@@ -123,13 +143,9 @@ class StatusToolbar extends Toolbar {
 
         if (!data.isLoading) {
             me.timeout(500).then(() => {
-                let progress      = me.getReference('progress');
-                let progressLabel = me.getReference('progress-label');
-                let stopButton    = me.getReference('stop-button');
-
-                progress     .hidden = true;
-                progressLabel.hidden = true;
-                stopButton   .hidden = true
+                if (!me.isDestroyed && !me.store?.isLoading && !me.store?.isStreaming) {
+                    me.setStreamingControlsHidden(true)
+                }
             })
         }
     }
@@ -146,7 +162,51 @@ class StatusToolbar extends Toolbar {
             value : data.total ? data.loaded : null // Indeterminate state if total is unknown
         });
 
-        me.getReference('stop-button').hidden = false
+        let progressLabel = me.getReference('progress-label'),
+            stopButton    = me.getReference('stop-button');
+
+        progressLabel && (progressLabel.hidden = false);
+        stopButton    && (stopButton   .hidden = false)
+    }
+
+    /**
+     * @summary Toggles visibility of the progressive-streaming label, progress bar, and Stop button together.
+     * @param {Boolean} hidden
+     * @protected
+     */
+    setStreamingControlsHidden(hidden) {
+        let me            = this,
+            progress      = me.getReference('progress'),
+            progressLabel = me.getReference('progress-label'),
+            stopButton    = me.getReference('stop-button');
+
+        progress      && (progress     .hidden = hidden);
+        progressLabel && (progressLabel.hidden = hidden);
+        stopButton    && (stopButton   .hidden = hidden)
+    }
+
+    /**
+     * @summary Reconciles row counts, contribution totals, and streaming chrome with the bound store's live state.
+     * Handles lazy mounts where `load` and `progress` events already settled before this toolbar existed.
+     */
+    syncFromStore() {
+        let me      = this,
+            {store} = me;
+
+        if (!store) {
+            return
+        }
+
+        const isStreaming = Boolean(store.isLoading || store.isStreaming),
+              hasSettled  = Boolean(!isStreaming && (store.isLoaded || store.count > 0 || (store.allItems?.count ?? 0) > 0));
+
+        if (hasSettled) {
+            me.updateLabels();
+            me.setStreamingControlsHidden(true)
+        } else if (isStreaming) {
+            me.updateLabels();
+            me.setStreamingControlsHidden(false)
+        }
     }
 
     /**
@@ -154,9 +214,11 @@ class StatusToolbar extends Toolbar {
      */
     updateLabels() {
         let me                = this,
-            {dataMode, store} = me;
+            {dataMode, store} = me,
+            countLabel        = me.getReference('count-rows-label'),
+            totalLabel        = me.getReference('total-contributions-label');
 
-        if (!store) {
+        if (!store || !countLabel || !totalLabel) {
             return
         }
 
@@ -194,8 +256,8 @@ class StatusToolbar extends Toolbar {
             }
         }
 
-        me.getReference('count-rows-label')         .text = 'Visible Rows: ' + me.numberFormatter.format(count);
-        me.getReference('total-contributions-label').text = `${labelText}: ${me.numberFormatter.format(total)}`
+        countLabel.text = 'Visible Rows: ' + me.numberFormatter.format(count);
+        totalLabel.text = `${labelText}: ${me.numberFormatter.format(total)}`
     }
 }
 

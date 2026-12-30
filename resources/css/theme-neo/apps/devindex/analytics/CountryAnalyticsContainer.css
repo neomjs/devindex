@@ -1,0 +1,29 @@
+:where(.neo-theme-neo-light) {
+    .devindex-country-analytics {
+        --devindex-analytics-surface-bg  : var(--neo-color-background-surface, #ffffff);
+        --devindex-analytics-header-bg   : var(--neo-color-background-subtle, #f6f8fa);
+        --devindex-analytics-border-color: var(--neo-color-border-subtle, rgba(0, 0, 0, 0.12));
+        --devindex-analytics-title-color : var(--neo-color-text-primary, #1f2328);
+        --devindex-analytics-muted-color : var(--neo-color-text-secondary, #59636e);
+        --devindex-analytics-kpi-bg      : rgba(14, 233, 175, 0.12);
+        --devindex-analytics-kpi-color   : #0b5d47;
+        --devindex-analytics-bar-track   : rgba(0, 0, 0, 0.08);
+        --devindex-analytics-bar-fill    : #0ea982;
+        --devindex-analytics-login-color : var(--neo-color-text-brand, #0969da);
+    }
+}
+
+:where(.neo-theme-neo-dark) {
+    .devindex-country-analytics {
+        --devindex-analytics-surface-bg  : var(--neo-color-background-surface, #1c1f24);
+        --devindex-analytics-header-bg   : var(--neo-color-background-subtle, #22262c);
+        --devindex-analytics-border-color: var(--neo-color-border-subtle, rgba(255, 255, 255, 0.12));
+        --devindex-analytics-title-color : var(--neo-color-text-primary, #f0f6fc);
+        --devindex-analytics-muted-color : var(--neo-color-text-secondary, #9da7b3);
+        --devindex-analytics-kpi-bg      : rgba(14, 233, 175, 0.14);
+        --devindex-analytics-kpi-color   : #6ef5cf;
+        --devindex-analytics-bar-track   : rgba(255, 255, 255, 0.1);
+        --devindex-analytics-bar-fill    : #0ee9af;
+        --devindex-analytics-login-color : var(--neo-color-text-brand, #58a6ff);
+    }
+}

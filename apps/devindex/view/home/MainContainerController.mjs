@@ -130,6 +130,8 @@ class MainContainerController extends Controller {
     }
 
     /**
+     * @summary Syncs the selected contributor record into the Profile panel whenever the Profile tab is active
+     * or the panel is popped out in a secondary browser window.
      * @param {Object} data
      */
     onGridSelect(data) {
@@ -140,7 +142,7 @@ class MainContainerController extends Controller {
 
         me.selectedRecord = record;
 
-        if (record && profile && tabContainer?.activeIndex === 1) {
+        if (record && profile && (tabContainer?.activeIndex === 1 || profile.isPoppedOut)) {
             profile.updateRecord(record)
         }
     }

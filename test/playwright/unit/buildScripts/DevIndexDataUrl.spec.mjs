@@ -5,7 +5,7 @@ test.describe('buildScripts/devIndexDataUrl', () => {
     test('uses only the filename from a Windows destination path', () => {
         const url = createDevIndexDataUrl(
             'https://neomjs.github.io/devindex/',
-            'C:\\Dharam Files\\Open Source Contribution\\devindex-issue-197\\apps\\devindex\\resources\\data\\users.jsonl'
+            'C:\\repo\\apps\\devindex\\resources\\data\\users.jsonl'
         );
 
         expect(url).toBe('https://neomjs.github.io/devindex/apps/devindex/resources/data/users.jsonl')

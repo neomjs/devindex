@@ -2,6 +2,7 @@ import Controller   from '../../../../node_modules/neo.mjs/src/controller/Compon
 import Contributors from '../../store/Contributors.mjs';
 
 const
+    SAFE_GITHUB_REPO_REGEX    = /^[A-Za-z0-9._-]{1,100}$/,
     SAFE_GITHUB_SEGMENT_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/,
     STREAM_AGGREGATE_THROTTLE = 250;
 
@@ -707,7 +708,7 @@ class EcosystemExplorerController extends Controller {
         if (
             !owner || !repo ||
             owner === '.' || owner === '..' || repo === '.' || repo === '..' ||
-            !SAFE_GITHUB_SEGMENT_REGEX.test(owner) || !SAFE_GITHUB_SEGMENT_REGEX.test(repo)
+            !SAFE_GITHUB_SEGMENT_REGEX.test(owner) || !SAFE_GITHUB_REPO_REGEX.test(repo)
         ) {
             return null
         }

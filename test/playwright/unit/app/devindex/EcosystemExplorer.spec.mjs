@@ -257,6 +257,13 @@ test.describe('DevIndex Ecosystem Explorer — worker-side aggregation & URL saf
         expect(qsRepo.githubUrl).toBeNull();
         expect(okRepo.githubUrl).toBe('https://github.com/valid-org/valid.repo_1');
 
+        // Real dot-prefixed GitHub repository names (e.g. github/.github) stay admitted while . and .. stay blocked
+        expect(EcosystemExplorerController.buildGitHubRepoUrl('github/.github')).toBe('https://github.com/github/.github');
+        expect(EcosystemExplorerController.buildGitHubRepoUrl('neomjs/.github')).toBe('https://github.com/neomjs/.github');
+        expect(EcosystemExplorerController.buildGitHubRepoUrl('owner/.')).toBeNull();
+        expect(EcosystemExplorerController.buildGitHubRepoUrl('owner/..')).toBeNull();
+        expect(EcosystemExplorerController.buildGitHubRepoUrl('.bad-owner/.github')).toBeNull();
+
         // Deterministic tie-breaking selects tieA over tieB when contributions are equal
         expect(tieOrg.topContributorLogin).toBe('tieA');
         expect(okRepo.topContributorLogin).toBe('tieA');

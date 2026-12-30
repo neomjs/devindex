@@ -56,7 +56,8 @@ class Viewport extends BaseViewport {
             reference: 'main-content',
             items    : [
                 {module: () => import('./home/MainContainer.mjs')},
-                {module: () => import('./learn/MainContainer.mjs')}
+                {module: () => import('./learn/MainContainer.mjs')},
+                {module: () => import('./analytics/CountryAnalyticsContainer.mjs')}
             ]
         }],
         /**

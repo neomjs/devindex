@@ -1,7 +1,7 @@
-import Contributors  from '../../store/Contributors.mjs';
 import StateProvider from '../../../../node_modules/neo.mjs/src/state/Provider.mjs';
 
 /**
+ * @summary Home-view state provider holding contribution mode state while inheriting the shared `contributors` store from `ViewportStateProvider`.
  * @class DevIndex.view.home.MainContainerStateProvider
  * @extends Neo.state.Provider
  */
@@ -21,14 +21,6 @@ class MainContainerStateProvider extends StateProvider {
              * @member {String} data.dataMode='total'
              */
             dataMode: 'total'
-        },
-        /**
-         * @member {Object} stores
-         */
-        stores: {
-            contributors: {
-                module: Contributors
-            }
         }
     }
 }

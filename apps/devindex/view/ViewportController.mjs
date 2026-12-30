@@ -22,6 +22,7 @@ class ViewportController extends Controller {
          * @member {Object} routes
          */
         routes: {
+            '/analytics'      : 'onAnalyticsRoute',
             '/home'           : 'onHomeRoute',
             '/learn'          : 'onLearnRoute',
             '/learn/{*itemId}': 'onLearnRoute'
@@ -55,6 +56,17 @@ class ViewportController extends Controller {
                 me.setState('animateGridVisuals', value.devindexAnimateGridVisuals === 'true')
             }
         })
+    }
+
+    /**
+     * @summary Activates the lazy-loaded Country & Region Analytics view and disables the home search drawer toggle.
+     * @param {Object} params
+     * @param {Object} value
+     * @param {Object} oldValue
+     */
+    onAnalyticsRoute(params, value, oldValue) {
+        this.getReference('controls-toggle-button').disabled = true;
+        this.getReference('main-content').layout.activeIndex = 2
     }
 
     /**

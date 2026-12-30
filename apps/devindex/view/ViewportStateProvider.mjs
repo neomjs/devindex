@@ -1,6 +1,8 @@
+import Contributors  from '../store/Contributors.mjs';
 import StateProvider from '../../../node_modules/neo.mjs/src/state/Provider.mjs';
 
 /**
+ * @summary Root state provider for DevIndex managing shared viewport preferences and the singleton `contributors` store.
  * @class DevIndex.view.ViewportStateProvider
  * @extends Neo.state.Provider
  */
@@ -32,7 +34,34 @@ class ViewportStateProvider extends StateProvider {
              * @member {String|null} data.size
              */
             size: null
+        },
+        /**
+         * @member {Object} stores
+         * @reactive
+         */
+        stores: {
+            contributors: {
+                module: Contributors
+            }
         }
+    }
+
+    /**
+     * @summary Suppresses automatic network streaming for the shared `contributors` store under `unitTestMode` unless explicitly overridden.
+     * @param {String} key
+     * @param {Class|Object|Neo.core.Base} storeValue
+     * @param {Object} storeIds
+     * @returns {Class|Object|Neo.core.Base}
+     * @protected
+     */
+    normalizeProviderStoreConfig(key, storeValue, storeIds) {
+        let config = super.normalizeProviderStoreConfig(key, storeValue, storeIds);
+
+        if (key === 'contributors' && Neo.config.unitTestMode && Neo.isObject(config) && config.autoLoad === undefined) {
+            config.autoLoad = false
+        }
+
+        return config
     }
 }
 

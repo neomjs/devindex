@@ -60,14 +60,25 @@ class MainContainerController extends Controller {
     }
 
     /**
-     * @summary Wires grid view selection and controls tab listeners once the component hierarchy is constructed.
+     * @summary Wires grid view selection, controls tab listeners, and any pre-existing country filter state once the component hierarchy is constructed.
      */
     onComponentConstructed() {
-        let me = this;
+        let me           = this,
+            grid         = me.getReference('grid'),
+            countryField = me.getReference('country-field'),
+            activeCode   = grid?.store?.getFilter('countryCode')?.value;
 
-        me.getReference('grid').view.on('select', me.onGridSelect, me);
+        grid.view.on('select', me.onGridSelect, me);
 
         me.getReference('controls-tab-container').on('activeIndexChange', me.onControlsTabChange, me);
+
+        if (activeCode && countryField && !countryField.value) {
+            let lowerCode = String(activeCode).toLowerCase();
+
+            if (countryField.store?.get(lowerCode)) {
+                countryField.value = lowerCode
+            }
+        }
 
         Neo.Main.getByPath({
             path    : 'location.search',

@@ -48,7 +48,7 @@ const DATASET_STATS = (() => {
 
 /**
  * @summary Inspects every active SharedWorker and Dedicated Worker target via browser-level CDP to count
- * live `App.mjs` workers and `users.jsonl` resource fetches across worker threads (post-#309 SharedWorker).
+ * live `App.mjs` workers and `users.jsonl` resource fetches across worker threads.
  * @param {import('@playwright/test').CDPSession} browserCdp
  * @returns {Promise<{appWorkers: Number, dataFetches: Number}>}
  */

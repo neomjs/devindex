@@ -1,6 +1,48 @@
 .devindex-profile-container {
     max-width: 100%;
 
+    .profile-actions {
+        margin-bottom: var(--neo-space-2, 8px);
+    }
+
+    .profile-popup-blocked-notice {
+        background-color: var(--neo-color-background-warning-subtle);
+        border          : 1px solid var(--neo-color-border-warning);
+        border-radius   : 6px;
+        color           : var(--neo-color-text-warning);
+        font-size       : 0.85em;
+        gap             : var(--neo-space-1, 4px);
+        line-height     : 1.35;
+        margin-bottom   : var(--neo-space-2, 8px);
+        padding         : var(--neo-space-2, 8px);
+
+        .profile-popup-blocked-text {
+            white-space: normal;
+            word-break : break-word;
+        }
+    }
+
+    .profile-detached-placeholder {
+        background-color: var(--neo-color-background-surface-raised);
+        border          : 1px dashed var(--neo-color-border-default);
+        border-radius   : 8px;
+        gap             : var(--neo-space-3, 12px);
+        margin          : var(--neo-space-2, 8px) 0;
+        padding         : var(--neo-space-4, 16px);
+        text-align      : center;
+
+        .profile-detached-text {
+            color      : var(--neo-color-text-muted);
+            font-size  : 0.9em;
+            line-height: 1.4;
+            white-space: normal;
+        }
+    }
+
+    .profile-popout-host {
+        min-height: 260px;
+    }
+
     .profile-details-wrapper {
         flex: none;
     }
@@ -92,5 +134,14 @@
         font-style: italic;
         margin    : 1em;
         text-align: center;
+    }
+}
+
+.devindex-inspector-viewport {
+    .profile-content {
+        box-sizing: border-box;
+        height    : 100%;
+        overflow-y: auto;
+        padding   : var(--neo-space-4, 16px);
     }
 }

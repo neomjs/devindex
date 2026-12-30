@@ -83,11 +83,17 @@ class CountryAnalyticsController extends Controller {
             countryFilter.value = normalized
         }
 
-        const countryField = me.getCountryField(),
-              lowerCode    = normalized.toLowerCase();
+        const homeController = me.getHomeController();
 
-        if (countryField && countryField.store?.get(lowerCode)) {
-            countryField.value = lowerCode
+        if (homeController?.syncCountryField) {
+            homeController.syncCountryField(normalized)
+        } else {
+            const countryField = me.getCountryField(),
+                  lowerCode    = normalized.toLowerCase();
+
+            if (countryField) {
+                countryField.value = countryField.store?.get(lowerCode) ? lowerCode : null
+            }
         }
 
         Neo.Main?.setRoute?.({
@@ -117,6 +123,19 @@ class CountryAnalyticsController extends Controller {
         let viewport = this.component?.up?.('viewport');
 
         return viewport?.getReference?.('country-field') || null
+    }
+
+    /**
+     * @summary Resolves the Home view's controller if `home/MainContainer` has been instantiated.
+     * @returns {DevIndex.view.home.MainContainerController|null}
+     * @protected
+     */
+    getHomeController() {
+        let viewport    = this.component?.up?.('viewport'),
+            mainContent = viewport?.getReference?.('main-content'),
+            homeView    = mainContent?.items?.[0];
+
+        return homeView?.controller || null
     }
 
     /**

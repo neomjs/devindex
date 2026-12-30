@@ -23,6 +23,8 @@ import ContributorsStore         from '../../../../../apps/devindex/store/Contri
 import CountryAnalyticsContainer from '../../../../../apps/devindex/view/analytics/CountryAnalyticsContainer.mjs';
 import CountryStats              from '../../../../../apps/devindex/store/CountryStats.mjs';
 import HeaderToolbar             from '../../../../../apps/devindex/view/HeaderToolbar.mjs';
+import MainContainerController   from '../../../../../apps/devindex/view/home/MainContainerController.mjs';
+import StatusToolbar             from '../../../../../apps/devindex/view/home/StatusToolbar.mjs';
 import Viewport                  from '../../../../../apps/devindex/view/Viewport.mjs';
 import ViewportController        from '../../../../../apps/devindex/view/ViewportController.mjs';
 import ViewportStateProvider     from '../../../../../apps/devindex/view/ViewportStateProvider.mjs';
@@ -223,8 +225,14 @@ test.describe('DevIndex Country & Region Analytics', () => {
             const summary = statsStore.loadFromContributors(contributorsStore);
 
             expect(summary.developerCount).toBe(13);
-            expect(summary.specifiedCountryCount).toBe(5);
+            expect(summary.specifiedCountryCount).toBe(4); // US, DE, JP, RS (excludes non-ISO WI and UNSPECIFIED)
             expect(summary.topCountry.countryCode).toBe('US');
+            expect(statsStore.count).toBe(6);
+
+            // Repeated identical loads must never wedge store.isLoading=true (Neo.data.Store#beforeSetData guard)
+            const secondSummary = statsStore.loadFromContributors(contributorsStore);
+            expect(secondSummary.developerCount).toBe(13);
+            expect(statsStore.isLoading).toBe(false);
             expect(statsStore.count).toBe(6)
         } finally {
             statsStore.destroy();
@@ -298,7 +306,7 @@ test.describe('DevIndex Country & Region Analytics', () => {
             contributorsStore.add(SAMPLE_RAW_RECORDS.slice(9).map(item => ({...item})));
 
             expect(grid.store.count).toBe(6);
-            expect(view.getReference('countries-count-label').text).toBe('Countries: 5');
+            expect(view.getReference('countries-count-label').text).toBe('Countries: 4');
             expect(view.getReference('developers-count-label').text).toBe('Indexed Developers: 13');
             expect(view.getReference('top-country-label').text).toContain('United States');
 
@@ -327,6 +335,14 @@ test.describe('DevIndex Country & Region Analytics', () => {
             expect(contributorsStore.count).toBe(3);
             expect(countryFieldStub.value).toBe('de');
             expect(routeCalls).toEqual([{value: '/home', windowId: controller.windowId}]);
+
+            // Clicking a non-ISO code (WI) clears stale country-field ('de' -> null) while keeping the WI filter active
+            const wiRecord = grid.store.get('WI');
+            controller.onCountryRowClick({record: wiRecord});
+
+            expect(contributorsStore.getFilter('countryCode').value).toBe('WI');
+            expect(contributorsStore.count).toBe(1);
+            expect(countryFieldStub.value).toBeNull();
             expect(loadSpyCalls).toBe(0)
         } finally {
             Neo.Main = previousMain;
@@ -342,26 +358,59 @@ test.describe('DevIndex Country & Region Analytics', () => {
         expect(mainContent.items).toHaveLength(3);
         expect(typeof mainContent.items[2].module).toBe('function');
         expect(ViewportController.config.routes['/analytics']).toBe('onAnalyticsRoute');
-        expect(ViewportStateProvider.config.stores.contributors.module).toBe(ContributorsStore);
+        expect(ViewportStateProvider.config.stores.contributors).toMatchObject({
+            autoLoad: false,
+            module  : ContributorsStore
+        });
+        expect(Object.hasOwn(ViewportStateProvider.prototype, 'normalizeProviderStoreConfig')).toBe(false);
         expect(analyticsBtn).toMatchObject({
             reference: 'analytics-button',
             route    : '/analytics',
             text     : 'Analytics'
         });
 
-        const toggleBtn  = {disabled: false},
+        let loadCalls = 0;
+        const storeStub  = {
+                  count      : 0,
+                  isLoaded   : false,
+                  isLoading  : false,
+                  isStreaming: false,
+                  load() {
+                      loadCalls++;
+                      this.isLoading = true
+                  }
+              },
+              toggleBtn  = {disabled: false},
               cardLayout = {activeIndex: 0},
               ctrlStub   = {
+                  ensureContributorsLoaded: ViewportController.prototype.ensureContributorsLoaded,
                   getReference(ref) {
                       if (ref === 'controls-toggle-button') return toggleBtn;
                       if (ref === 'main-content') return {layout: cardLayout};
                       return null
+                  },
+                  getStateProvider() {
+                      return {getStore: key => key === 'contributors' ? storeStub : null}
                   }
               };
 
+        // Learn route must NOT trigger contributors.load()
+        ViewportController.prototype.onLearnRoute.call(ctrlStub);
+        expect(toggleBtn.disabled).toBe(true);
+        expect(cardLayout.activeIndex).toBe(1);
+        expect(loadCalls).toBe(0);
+
+        // Analytics route triggers lazy load once
         ViewportController.prototype.onAnalyticsRoute.call(ctrlStub);
         expect(toggleBtn.disabled).toBe(true);
-        expect(cardLayout.activeIndex).toBe(2)
+        expect(cardLayout.activeIndex).toBe(2);
+        expect(loadCalls).toBe(1);
+
+        // Home route does NOT trigger a duplicate load once loading/loaded
+        ViewportController.prototype.onHomeRoute.call(ctrlStub);
+        expect(toggleBtn.disabled).toBe(false);
+        expect(cardLayout.activeIndex).toBe(0);
+        expect(loadCalls).toBe(1)
     });
 
     test('CountryAnalyticsContainer populates immediately when constructed after Contributors is already loaded', () => {
@@ -391,11 +440,103 @@ test.describe('DevIndex Country & Region Analytics', () => {
                   grid = view.getReference('country-grid');
 
             expect(grid.store.count).toBe(6);
-            expect(view.getReference('countries-count-label').text).toBe('Countries: 5');
+            expect(view.getReference('countries-count-label').text).toBe('Countries: 4');
             expect(view.getReference('developers-count-label').text).toBe('Indexed Developers: 13');
             expect(view.getReference('top-country-label').text).toContain('United States')
         } finally {
             root.destroy();
+            contributorsStore.destroy()
+        }
+    });
+
+    test('StatusToolbar syncs visible row counts and hides streaming chrome when mounted after Contributors already loaded', () => {
+        const contributorsStore = Neo.create(ContributorsStore, {
+            autoLoad: false,
+            pipeline: null
+        });
+
+        contributorsStore.add(SAMPLE_RAW_RECORDS.map(item => ({...item})));
+        contributorsStore.getFilter('countryCode').value = 'DE';
+
+        const toolbar = Neo.create(StatusToolbar, {
+            appName,
+            store: contributorsStore
+        });
+
+        try {
+            expect(toolbar.getReference('count-rows-label').text).toBe('Visible Rows: 3');
+            expect(toolbar.getReference('total-contributions-label').text).toBe('Total Contributions: 3,300');
+            expect(toolbar.getReference('progress').hidden).toBe(true);
+            expect(toolbar.getReference('progress-label').hidden).toBe(true);
+            expect(toolbar.getReference('stop-button').hidden).toBe(true)
+        } finally {
+            toolbar.destroy();
+            contributorsStore.destroy()
+        }
+    });
+
+    test('MainContainerController preserves active country filter over stale ?country= URL param and clears unknown codes cleanly', async () => {
+        const contributorsStore = Neo.create(ContributorsStore, {
+            autoLoad: false,
+            pipeline: null
+        });
+
+        contributorsStore.add(SAMPLE_RAW_RECORDS.map(item => ({...item})));
+        contributorsStore.getFilter('countryCode').value = 'US';
+
+        const previousMain = Neo.Main;
+        let getByPathCalls = 0;
+
+        Neo.Main = {
+            ...previousMain,
+            async getByPath() {
+                getByPathCalls++;
+                return '?country=de'
+            }
+        };
+
+        let fieldVal = null;
+        const countryField = {
+                  name: 'countryCode',
+                  store: new Map([['de', {code: 'de', name: 'germany'}], ['us', {code: 'us', name: 'united states'}]]),
+                  getSubmitValue() { return fieldVal },
+                  get value() { return fieldVal },
+                  set value(next) {
+                      fieldVal = next;
+                      MainContainerController.prototype.onFilterChange.call(ctrlStub, {component: countryField, value: next})
+                  }
+              },
+              ctrlStub = {
+                  firstFiltering     : false,
+                  isDestroyed        : false,
+                  syncCountryField   : MainContainerController.prototype.syncCountryField,
+                  syncingCountryField: false,
+                  windowId           : 1,
+                  getReference(ref) {
+                      if (ref === 'grid') return {isLoading: false, store: contributorsStore, view: {on() {}}};
+                      if (ref === 'controls-tab-container') return {on() {}};
+                      if (ref === 'country-field') return countryField;
+                      return null
+                  }
+              };
+
+        try {
+            MainContainerController.prototype.onComponentConstructed.call(ctrlStub);
+            await Promise.resolve();
+
+            // Active US filter wins over stale ?country=de URL param
+            expect(getByPathCalls).toBe(0);
+            expect(contributorsStore.getFilter('countryCode').value).toBe('US');
+            expect(countryField.value).toBe('us');
+
+            // Switching to non-ISO code WI clears country-field without clobbering the WI store filter
+            contributorsStore.getFilter('countryCode').value = 'WI';
+            ctrlStub.syncCountryField('WI');
+            expect(countryField.value).toBeNull();
+            expect(contributorsStore.getFilter('countryCode').value).toBe('WI');
+            expect(contributorsStore.count).toBe(1)
+        } finally {
+            Neo.Main = previousMain;
             contributorsStore.destroy()
         }
     });

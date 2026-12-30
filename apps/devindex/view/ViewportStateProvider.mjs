@@ -41,27 +41,10 @@ class ViewportStateProvider extends StateProvider {
          */
         stores: {
             contributors: {
-                module: Contributors
+                module  : Contributors,
+                autoLoad: false
             }
         }
-    }
-
-    /**
-     * @summary Suppresses automatic network streaming for the shared `contributors` store under `unitTestMode` unless explicitly overridden.
-     * @param {String} key
-     * @param {Class|Object|Neo.core.Base} storeValue
-     * @param {Object} storeIds
-     * @returns {Class|Object|Neo.core.Base}
-     * @protected
-     */
-    normalizeProviderStoreConfig(key, storeValue, storeIds) {
-        let config = super.normalizeProviderStoreConfig(key, storeValue, storeIds);
-
-        if (key === 'contributors' && Neo.config.unitTestMode && Neo.isObject(config) && config.autoLoad === undefined) {
-            config.autoLoad = false
-        }
-
-        return config
     }
 }
 

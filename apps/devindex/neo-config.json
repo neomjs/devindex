@@ -7,6 +7,7 @@
     "themeStorageKey": "devindexTheme",
     "workerBasePath" : "../../node_modules/neo.mjs/src/worker/",
     "useAiClient"    : true,
+    "useSharedWorkers": true,
 
     "mainThreadAddons": [
         "DragDrop",

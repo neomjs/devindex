@@ -3,7 +3,7 @@ import fs                                            from 'fs';
 import os                                            from 'os';
 import path                                          from 'path';
 import {fileURLToPath}                               from 'url';
-import {ENTRIES, SITE_DATA, assembleSite, entryPage} from '../../../../buildScripts/assemblePagesSite.mjs';
+import {CHILD_ENTRIES, ENTRIES, SITE_DATA, assembleSite, entryPage} from '../../../../buildScripts/assemblePagesSite.mjs';
 
 const
     BUNDLED   = ['dist/development', 'dist/production'],
@@ -32,9 +32,21 @@ function fixture(users) {
         'dist/production' : {appPath: 'apps/devindex/app.mjs', basePath: '../../../../', environment: 'dist/production', mainPath: '../main.js', workerBasePath: '../../'}
     };
 
+    const childConfigs = {
+        development       : {appPath: '../../apps/devindex/childapps/inspector/app.mjs', basePath: '../../../../', environment: 'development', mainPath: '../node_modules/neo.mjs/src/Main.mjs', useSharedWorkers: true, workerBasePath: '../../../../node_modules/neo.mjs/src/worker/'},
+        'dist/development': {appPath: 'apps/devindex/childapps/inspector/app.mjs', basePath: '../../../../../../', environment: 'dist/development', mainPath: '../main.js', useSharedWorkers: true, workerBasePath: '../../../../'},
+        'dist/esm'        : {appPath: 'apps/devindex/childapps/inspector/app.mjs', basePath: '../../../../../../', environment: 'dist/esm', mainPath: './Main.mjs', useSharedWorkers: true, workerBasePath: '../../../../src/worker/'},
+        'dist/production' : {appPath: 'apps/devindex/childapps/inspector/app.mjs', basePath: '../../../../../../', mainPath: '../main.js', useSharedWorkers: true, workerBasePath: '../../../../'}
+    };
+
     for (const [build, entry] of Object.entries(ENTRIES)) {
         writeFile(`${entry}index.html`, ENTRY);
-        writeFile(`${entry}neo-config.json`, JSON.stringify(configs[build]))
+        writeFile(`${entry}neo-config.json`, JSON.stringify(configs[build]));
+
+        for (const child of CHILD_ENTRIES) {
+            writeFile(`${entry}${child}index.html`, '<!doctype html><html><head><meta charset="UTF-8"></head><body><script src="../../../../src/MicroLoader.mjs" type="module"></script></body></html>');
+            writeFile(`${entry}${child}neo-config.json`, JSON.stringify(childConfigs[build]))
+        }
     }
 
     writeFile('src/MicroLoader.mjs', 'export {}');
@@ -110,6 +122,25 @@ test.describe('buildScripts/assemblePagesSite', () => {
             expect(config).toMatchObject({basePath: expectedBasePath, isGitHubPages: true});
             expect(new URL(config.basePath, new URL(entry, receipt.publicBase)).href).toBe(receipt.publicBase);
             expect(receipt.entries[build]).toBe(new URL(entry, receipt.publicBase).href)
+        }
+
+        // Every shipped childapp config gets isGitHubPages: true and resolves to the same mount and SharedWorker URL as its parent entry
+        for (const [build, entry] of Object.entries(ENTRIES)) {
+            const
+                parentConfig     = JSON.parse(page(BUNDLED.includes(build) ? `${build}/neo-config.json` : `${entry}neo-config.json`)),
+                parentBaseUrl    = new URL(BUNDLED.includes(build) ? `${build}/` : entry, receipt.publicBase),
+                parentWorkerBase = new URL(parentConfig.workerBasePath, parentBaseUrl).href;
+
+            for (const child of CHILD_ENTRIES) {
+                const
+                    childConfig     = JSON.parse(page(`${entry}${child}neo-config.json`)),
+                    childBaseUrl    = new URL(`${entry}${child}`, receipt.publicBase),
+                    childWorkerBase = new URL(childConfig.workerBasePath, childBaseUrl).href;
+
+                expect(childConfig).toMatchObject({isGitHubPages: true, useSharedWorkers: true});
+                expect(new URL(childConfig.basePath, childBaseUrl).href).toBe(receipt.publicBase);
+                expect(childWorkerBase).toBe(parentWorkerBase)
+            }
         }
 
         expect(page('apps/devindex/resources/data/users.jsonl')).toBe('{"l":"a"}\n{"l":"b"}\n');
@@ -195,6 +226,7 @@ test.describe('buildScripts/assemblePagesSite', () => {
         for (const [removePath, pattern] of [
             ['dist/development', /no dist\/development\/apps\/devindex\/index\.html/],
             ['dist/esm', /no dist\/esm\/apps\/devindex\/index\.html/],
+            ['dist/production/apps/devindex/childapps/inspector/neo-config.json', /no dist\/production\/apps\/devindex\/childapps\/inspector\/neo-config\.json/],
             ['resources/theme-map.json', /no resources\/theme-map\.json/]
         ]) {
             const options = fixture('{"l":"a"}\n');

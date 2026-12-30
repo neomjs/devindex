@@ -55,7 +55,7 @@
         "gray-matter"                  : "^4.0.3",
         "highlight.js"                 : "^11.13.0",
         "highlightjs-line-numbers.js"  : "^2.9.1",
-        "html-minifier-terser"         : "^7.2.0",
+        "html-minifier-terser"         : "^8.0.0",
         "inquirer"                     : "^16.0.3",
         "js-yaml"                      : "^5.6.1",
         "marked"                       : "^18.4.4",

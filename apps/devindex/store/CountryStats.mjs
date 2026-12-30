@@ -296,6 +296,12 @@ class CountryStats extends Store {
 
     /**
      * @summary Recomputes and loads aggregated country rows from the unfiltered population of a `Contributors` store.
+     *
+     * Counts only resolved ISO countries (`flagCode != null`) in `specifiedCountryCount` and `topCountry` while
+     * retaining non-ISO regional codes as filterable table rows. Replaces rows via `clearSilent()` + `add()`
+     * rather than reassigning `this.data` so repeated identical snapshots never trip `Neo.data.Store#beforeSetData`
+     * leaving `isLoading` stuck at `true`.
+     *
      * @param {Neo.data.Store|null} contributorsStore Live `DevIndex.store.Contributors` instance.
      * @returns {{developerCount: Number, specifiedCountryCount: Number, topCountry: Object|null, totalRowCount: Number}}
      */
@@ -312,7 +318,7 @@ class CountryStats extends Store {
         for (; i < len; i++) {
             row = rows[i];
 
-            if (row.isFilterable) {
+            if (row.flagCode != null) {
                 specified++;
 
                 if (!topCountry) {
@@ -321,7 +327,17 @@ class CountryStats extends Store {
             }
         }
 
-        me.data = rows;
+        if (len > 0) {
+            if (me.count > 0 || (me.allItems?.count ?? 0) > 0) {
+                me.clearSilent()
+            }
+
+            me.isLoading = false;
+            me.add(rows, me.autoInitRecords)
+        } else if (me.count > 0 || (me.allItems?.count ?? 0) > 0) {
+            me.isLoading = false;
+            me.clear()
+        }
 
         return {
             developerCount       : sourceItems.length,

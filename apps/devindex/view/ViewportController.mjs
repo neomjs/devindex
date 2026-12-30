@@ -59,12 +59,25 @@ class ViewportController extends Controller {
     }
 
     /**
+     * @summary Lazily triggers loading the shared `contributors` store the first time a data-consuming route activates.
+     * @protected
+     */
+    ensureContributorsLoaded() {
+        let store = this.getStateProvider?.()?.getStore?.('contributors');
+
+        if (store && !store.isLoaded && !store.isLoading && !store.isStreaming && store.count === 0) {
+            store.load()
+        }
+    }
+
+    /**
      * @summary Activates the lazy-loaded Country & Region Analytics view and disables the home search drawer toggle.
      * @param {Object} params
      * @param {Object} value
      * @param {Object} oldValue
      */
     onAnalyticsRoute(params, value, oldValue) {
+        this.ensureContributorsLoaded();
         this.getReference('controls-toggle-button').disabled = true;
         this.getReference('main-content').layout.activeIndex = 2
     }
@@ -94,6 +107,7 @@ class ViewportController extends Controller {
      * @param {Object} oldValue
      */
     onHomeRoute(params, value, oldValue) {
+        this.ensureContributorsLoaded();
         this.getReference('controls-toggle-button').disabled = false;
         this.getReference('main-content').layout.activeIndex = 0
     }

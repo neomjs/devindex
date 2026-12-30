@@ -17,6 +17,13 @@ class MainContainerController extends Controller {
      * @member {Boolean} firstFiltering=true
      */
     firstFiltering = true
+    /**
+     * Guards programmatic `country-field` synchronization so updating or clearing the ComboBox never writes back over
+     * an externally applied `countryCode` filter (including non-ISO codes absent from the ComboBox store).
+     * @member {Boolean} syncingCountryField=false
+     * @protected
+     */
+    syncingCountryField = false
 
     /**
      * @param {Object} data
@@ -63,27 +70,27 @@ class MainContainerController extends Controller {
      * @summary Wires grid view selection, controls tab listeners, and any pre-existing country filter state once the component hierarchy is constructed.
      */
     onComponentConstructed() {
-        let me           = this,
-            grid         = me.getReference('grid'),
-            countryField = me.getReference('country-field'),
-            activeCode   = grid?.store?.getFilter('countryCode')?.value;
+        let me         = this,
+            grid       = me.getReference('grid'),
+            activeCode = grid?.store?.getFilter('countryCode')?.value;
 
         grid.view.on('select', me.onGridSelect, me);
 
         me.getReference('controls-tab-container').on('activeIndexChange', me.onControlsTabChange, me);
 
-        if (activeCode && countryField && !countryField.value) {
-            let lowerCode = String(activeCode).toLowerCase();
-
-            if (countryField.store?.get(lowerCode)) {
-                countryField.value = lowerCode
-            }
+        if (activeCode) {
+            me.syncCountryField(activeCode);
+            return
         }
 
         Neo.Main.getByPath({
             path    : 'location.search',
             windowId: me.windowId
         }).then(data => {
+            if (me.isDestroyed || grid?.store?.getFilter('countryCode')?.value) {
+                return
+            }
+
             if (data) {
                 let params  = new URLSearchParams(data),
                     country = params.get('country'),
@@ -115,8 +122,13 @@ class MainContainerController extends Controller {
      * @param {Object} data
      */
     async onFilterChange(data) {
-        let me    = this,
-            grid  = me.getReference('grid'),
+        let me = this;
+
+        if (data.component.name === 'countryCode' && me.syncingCountryField) {
+            return
+        }
+
+        let grid  = me.getReference('grid'),
             value = data.component.getSubmitValue();
 
         if (data.component.name === 'countryCode' && value) {
@@ -134,6 +146,32 @@ class MainContainerController extends Controller {
     }
 
     /**
+     * @summary Synchronizes the `country-field` ComboBox to match an externally applied `countryCode` filter
+     * without feeding a conflicting `onFilterChange` write back into `Contributors`.
+     * Clears the field when the active code is absent from the Country store so a stale country name is never displayed.
+     * @param {String|null} countryCode Uppercase country or region code filtering `Contributors`, or `null`.
+     */
+    syncCountryField(countryCode) {
+        let me           = this,
+            countryField = me.getReference('country-field');
+
+        if (!countryField) {
+            return
+        }
+
+        const lowerCode = countryCode ? String(countryCode).trim().toLowerCase() : null,
+              nextValue = lowerCode && countryField.store?.get(lowerCode) ? lowerCode : null;
+
+        me.syncingCountryField = true;
+
+        try {
+            countryField.value = nextValue
+        } finally {
+            me.syncingCountryField = false
+        }
+    }
+
+    /**
      * @param {Object} data
      */
     onGridIsScrollingChange(data) {
@@ -141,6 +179,8 @@ class MainContainerController extends Controller {
     }
 
     /**
+     * @summary Syncs the selected contributor record into the Profile panel whenever the Profile tab is active
+     * or the panel is popped out in a secondary browser window.
      * @param {Object} data
      */
     onGridSelect(data) {
@@ -151,7 +191,7 @@ class MainContainerController extends Controller {
 
         me.selectedRecord = record;
 
-        if (record && profile && tabContainer?.activeIndex === 1) {
+        if (record && profile && (tabContainer?.activeIndex === 1 || profile.isPoppedOut)) {
             profile.updateRecord(record)
         }
     }

@@ -10,11 +10,17 @@
     }
 
     .devindex-analytics-header {
+        --neo-container-background-color: transparent;
+
         background-color: var(--devindex-analytics-header-bg);
         border-bottom   : 1px solid var(--devindex-analytics-border-color);
         gap             : 12px 20px;
         justify-content : space-between;
         padding         : 16px 20px;
+
+        .neo-container {
+            background-color: transparent;
+        }
     }
 
     .devindex-analytics-heading {

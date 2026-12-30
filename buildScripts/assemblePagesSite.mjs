@@ -53,6 +53,15 @@ export const ENTRIES = Object.freeze({
     'dist/production' : 'dist/production/apps/devindex/'
 });
 
+/**
+ * @summary Child-app entries shipped beneath each environment in {@link ENTRIES} (for {@link Neo.plugin.Popout}
+ * secondary windows). Every shipped child config also receives `isGitHubPages: true`.
+ * @type {String[]}
+ */
+export const CHILD_ENTRIES = Object.freeze([
+    'childapps/inspector/'
+]);
+
 const HASH_LINKS = `<script>
 document.addEventListener('click', function(event) {
     let {target} = event;
@@ -111,7 +120,11 @@ export function assembleSite({root, dataFile, out, publicBase, receipt, maxUsers
         records = manifest?.userCount ?? 0,
         read    = (...file) => fs.readFileSync(path.join(root, ...file), 'utf-8'),
         missing = [
-            ...Object.values(ENTRIES).flatMap(entry => [`${entry}index.html`, `${entry}neo-config.json`]),
+            ...Object.values(ENTRIES).flatMap(entry => [
+                `${entry}index.html`,
+                `${entry}neo-config.json`,
+                ...CHILD_ENTRIES.flatMap(child => [`${entry}${child}index.html`, `${entry}${child}neo-config.json`])
+            ]),
             ...BUNDLED_BUILDS,
             ...SITE_ASSETS
         ].filter(file => !fs.existsSync(path.join(root, file)));
@@ -154,6 +167,12 @@ export function assembleSite({root, dataFile, out, publicBase, receipt, maxUsers
             fs.writeFileSync(path.join(out, entry, 'index.html'), entryPage(read(entry, 'index.html'), '../../'))
         } else {
             fs.writeFileSync(path.join(out, entry, 'neo-config.json'), JSON.stringify({...config, isGitHubPages: true}))
+        }
+
+        for (const child of CHILD_ENTRIES) {
+            const childConfig = JSON.parse(read(entry, child, 'neo-config.json'));
+
+            fs.writeFileSync(path.join(out, entry, child, 'neo-config.json'), JSON.stringify({...childConfig, isGitHubPages: true}))
         }
     }
 

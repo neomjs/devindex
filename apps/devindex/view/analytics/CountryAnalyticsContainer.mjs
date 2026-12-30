@@ -70,7 +70,7 @@ class CountryAnalyticsContainer extends Container {
                     dataField: 'countryCode',
                     sortable : false,
                     text     : '#',
-                    width    : 56
+                    width    : 50
                 }, {
                     type                : 'component',
                     cellAlign           : 'left',
@@ -78,7 +78,7 @@ class CountryAnalyticsContainer extends Container {
                     dataField           : 'countryName',
                     defaultSortDirection: 'ASC',
                     text                : 'Country',
-                    width               : 230,
+                    width               : 210,
                     component           : ({record}) => ({
                         module     : CountryFlagComponent,
                         countryCode: record.flagCode,
@@ -88,7 +88,7 @@ class CountryAnalyticsContainer extends Container {
                     cellCls  : ['devindex-developers-cell'],
                     dataField: 'developerCount',
                     text     : 'Developers',
-                    width    : 200,
+                    width    : 185,
                     renderer : ({record, value}) => {
                         const barWidth = value > 0
                             ? Math.min(100, Math.max(2, record.relativeSharePercent || 0))
@@ -112,27 +112,27 @@ class CountryAnalyticsContainer extends Container {
                 }, {
                     dataField: 'sharePercent',
                     text     : '% of Index',
-                    width    : 115,
+                    width    : 108,
                     renderer : ({value}) => `${(value || 0).toFixed(2)}%`
                 }, {
                     dataField: 'totalContributions',
                     text     : 'Total Contributions',
-                    width    : 165,
+                    width    : 155,
                     renderer : ({value}) => numberFormatter.format(value || 0)
                 }, {
                     dataField: 'medianContributions',
                     text     : 'Median Contributions',
-                    width    : 170,
+                    width    : 165,
                     renderer : ({value}) => numberFormatter.format(Math.round(value || 0))
                 }, {
                     dataField: 'sponsorableCount',
                     text     : 'Sponsorable',
-                    width    : 130,
+                    width    : 118,
                     renderer : ({value}) => numberFormatter.format(value || 0)
                 }, {
                     dataField: 'hireableCount',
                     text     : 'Hireable',
-                    width    : 120,
+                    width    : 105,
                     renderer : ({value}) => numberFormatter.format(value || 0)
                 }, {
                     cellAlign           : 'left',
@@ -140,7 +140,7 @@ class CountryAnalyticsContainer extends Container {
                     dataField           : 'topContributorLogin',
                     defaultSortDirection: 'ASC',
                     text                : 'Top Contributor',
-                    width               : 240,
+                    width               : 250,
                     renderer            : ({record, value}) => {
                         if (!value) {
                             return '—'

@@ -1,0 +1,302 @@
+.devindex-ecosystem-explorer {
+    background-color: var(--neo-color-background-canvas);
+    box-sizing      : border-box;
+    gap             : var(--neo-space-4, 16px);
+    min-height      : 0;
+    overflow        : hidden;
+    padding         : var(--neo-space-4, 16px);
+
+    .devindex-ecosystem-header {
+        background-color: var(--neo-color-background-surface-raised);
+        border          : 1px solid var(--neo-color-border-default);
+        border-radius   : 10px;
+        box-shadow      : var(--devindex-header-shadow);
+        gap             : var(--neo-space-3, 12px) var(--neo-space-5, 20px);
+        padding         : var(--neo-space-3, 12px) var(--neo-space-4, 16px);
+    }
+
+    .devindex-ecosystem-title-group {
+        background-color: transparent;
+        gap             : var(--neo-space-1, 4px);
+        min-width       : 240px;
+    }
+
+    .devindex-ecosystem-title {
+        color      : var(--neo-color-text-strong);
+        font-size  : var(--neo-font-size-heading-3, 1.25rem);
+        font-weight: var(--neo-font-weight-bold, 700);
+        line-height: 1.25;
+        margin     : 0;
+    }
+
+    .devindex-ecosystem-subtitle {
+        color      : var(--neo-color-text-muted);
+        font-size  : var(--neo-font-size-small, 0.875rem);
+        line-height: 1.4;
+        margin     : 0;
+    }
+
+    .devindex-ecosystem-stats {
+        background-color: transparent;
+        gap             : var(--neo-space-2, 8px);
+    }
+
+    .devindex-eco-stat {
+        background-color: var(--neo-color-background-neutral-hover);
+        border          : 1px solid var(--neo-color-border-default);
+        border-radius   : 8px;
+        min-width       : 112px;
+        padding         : var(--neo-space-2, 8px) var(--neo-space-3, 12px);
+    }
+
+    .devindex-eco-stat-value {
+        color               : var(--neo-color-text-strong);
+        font-size           : 1.05rem;
+        font-variant-numeric: tabular-nums;
+        font-weight         : var(--neo-font-weight-bold, 700);
+        line-height         : 1.2;
+    }
+
+    .devindex-eco-stat-label {
+        color         : var(--neo-color-text-subtle);
+        font-size     : var(--neo-font-size-caption, 0.75rem);
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+    }
+
+    .devindex-ecosystem-panels {
+        background-color     : transparent;
+        display              : grid;
+        gap                  : var(--neo-space-4, 16px);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        min-height           : 0;
+    }
+
+    .devindex-ecosystem-panel {
+        background-color: var(--neo-color-background-surface-raised);
+        border          : 1px solid var(--neo-color-border-default);
+        border-radius   : 10px;
+        box-shadow      : var(--devindex-header-shadow);
+        min-height      : 0;
+        overflow        : hidden;
+    }
+
+    .devindex-eco-panel-header {
+        background-color: transparent;
+        border-bottom   : 1px solid var(--neo-color-border-default);
+        gap             : var(--neo-space-2, 8px);
+        padding         : var(--neo-space-3, 12px) var(--neo-space-4, 16px);
+    }
+
+    .devindex-eco-panel-title-row {
+        background-color: transparent;
+        gap             : var(--neo-space-2, 8px);
+    }
+
+    .devindex-eco-panel-icon {
+        color    : var(--neo-color-text-accent);
+        font-size: 0.95rem;
+    }
+
+    .devindex-eco-panel-title {
+        color      : var(--neo-color-text-strong);
+        font-size  : 1rem;
+        font-weight: var(--neo-font-weight-semibold, 600);
+        line-height: 1.25;
+        margin     : 0;
+    }
+
+    .devindex-eco-panel-count {
+        background-color    : var(--neo-color-background-accent-subtle);
+        border              : 1px solid var(--devindex-eco-badge-border);
+        border-radius       : 999px;
+        color               : var(--neo-color-text-accent);
+        font-size           : var(--neo-font-size-caption, 0.75rem);
+        font-variant-numeric: tabular-nums;
+        font-weight         : var(--neo-font-weight-semibold, 600);
+        margin-left         : auto;
+        padding             : 2px 10px;
+    }
+
+    .devindex-eco-panel-controls {
+        background-color: transparent;
+        gap             : var(--neo-space-2, 8px);
+    }
+
+    .devindex-eco-grid {
+        border    : none;
+        min-height: 0;
+
+        .neo-grid-body .neo-grid-row {
+            cursor: pointer;
+
+            &:hover .neo-grid-cell {
+                background-color: var(--neo-grid-cell-background-color-hover);
+            }
+        }
+    }
+
+    .devindex-eco-numeric {
+        font-variant-numeric: tabular-nums;
+        font-weight         : var(--neo-font-weight-medium, 500);
+    }
+
+    .devindex-eco-org-cell {
+        align-items: center;
+        display    : flex;
+        gap        : var(--neo-space-2, 8px);
+        min-width  : 0;
+        width      : 100%;
+    }
+
+    .devindex-eco-org-avatar {
+        border       : 1px solid var(--neo-color-border-default);
+        border-radius: 6px;
+        flex         : none;
+        height       : 24px;
+        object-fit   : cover;
+        width        : 24px;
+    }
+
+    .devindex-eco-org-fallback {
+        align-items     : center;
+        background-color: var(--neo-color-background-accent-subtle);
+        border-radius   : 6px;
+        color           : var(--neo-color-text-accent);
+        display         : inline-flex;
+        flex            : none;
+        font-size       : 0.75rem;
+        height          : 24px;
+        justify-content : center;
+        width           : 24px;
+    }
+
+    .devindex-eco-org-login {
+        color        : var(--neo-color-text-strong);
+        font-weight  : var(--neo-font-weight-semibold, 600);
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
+    .devindex-eco-top-contributor {
+        align-items    : baseline;
+        display        : flex;
+        gap            : var(--neo-space-2, 8px);
+        justify-content: space-between;
+        min-width      : 0;
+        width          : 100%;
+    }
+
+    .devindex-eco-top-contributor-name {
+        color        : var(--neo-color-text-default);
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
+    .devindex-eco-top-contributor-count {
+        color               : var(--neo-color-text-subtle);
+        flex                : none;
+        font-size           : var(--neo-font-size-caption, 0.75rem);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .devindex-eco-repo-cell {
+        align-items: center;
+        display    : flex;
+        gap        : 2px;
+        min-width  : 0;
+        width      : 100%;
+    }
+
+    .devindex-eco-repo-icon {
+        color       : var(--neo-color-text-subtle);
+        flex        : none;
+        font-size   : 0.8rem;
+        margin-right: var(--neo-space-1, 4px);
+    }
+
+    .devindex-eco-repo-owner {
+        color        : var(--neo-color-text-muted);
+        flex         : 0 1 auto;
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
+    .devindex-eco-repo-name {
+        color        : var(--neo-color-text-strong);
+        flex         : 0 1 auto;
+        font-weight  : var(--neo-font-weight-semibold, 600);
+        overflow     : hidden;
+        text-overflow: ellipsis;
+        white-space  : nowrap;
+    }
+
+    .devindex-eco-github-cell {
+        .neo-icon-link {
+            color     : var(--neo-color-text-muted);
+            font-size : 1rem;
+            transition: color 150ms ease-out;
+
+            &:hover {
+                color: var(--neo-color-text-accent);
+            }
+        }
+    }
+}
+
+@media (max-width: 1024px) {
+    .devindex-ecosystem-explorer {
+        overflow-y: auto;
+
+        .devindex-ecosystem-panels {
+            flex                 : none;
+            grid-template-columns: 1fr;
+        }
+
+        .devindex-ecosystem-panel {
+            height    : 460px;
+            min-height: 420px;
+        }
+    }
+}
+
+@media (max-width: 640px) {
+    .devindex-ecosystem-explorer {
+        padding: var(--neo-space-3, 12px);
+
+        .devindex-ecosystem-header {
+            padding: var(--neo-space-3, 12px);
+        }
+
+        .devindex-ecosystem-stats {
+            display              : grid;
+            gap                  : var(--neo-space-2, 8px);
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            width                : 100%;
+        }
+
+        .devindex-eco-stat {
+            min-width: 0;
+            padding  : 6px 8px;
+        }
+
+        .devindex-eco-stat-value {
+            font-size: 0.92rem;
+        }
+
+        .devindex-eco-stat-label {
+            font-size    : 0.65rem;
+            overflow     : hidden;
+            text-overflow: ellipsis;
+            white-space  : nowrap;
+            width        : 100%;
+        }
+
+        .devindex-eco-panel-controls {
+            flex-wrap: wrap;
+        }
+    }
+}

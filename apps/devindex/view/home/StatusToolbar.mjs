@@ -116,7 +116,7 @@ class StatusToolbar extends Toolbar {
      */
     onConstructed() {
         super.onConstructed();
-        this.syncFromStore()
+        this.store && this.syncFromStore()
     }
 
     /**

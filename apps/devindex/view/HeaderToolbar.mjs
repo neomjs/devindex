@@ -48,6 +48,10 @@ class HeaderToolbar extends Toolbar {
             route    : '/analytics',
             text     : 'Analytics'
         }, {
+            reference: 'ecosystem-button',
+            route    : '/ecosystem',
+            text     : 'Ecosystem'
+        }, {
             reference: 'learn-button',
             route    : '/learn',
             text     : 'Learn'

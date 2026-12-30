@@ -2,7 +2,9 @@ import Contributors  from '../store/Contributors.mjs';
 import StateProvider from '../../../node_modules/neo.mjs/src/state/Provider.mjs';
 
 /**
- * @summary Root state provider for DevIndex managing shared viewport preferences and the singleton `contributors` store.
+ * @summary Shared viewport-level state provider holding visual preferences, responsive size, and the shared
+ * `contributors` store consumed by the main leaderboard, Country & Region Analytics, and Ecosystem Explorer.
+ *
  * @class DevIndex.view.ViewportStateProvider
  * @extends Neo.state.Provider
  */
@@ -41,8 +43,8 @@ class ViewportStateProvider extends StateProvider {
          */
         stores: {
             contributors: {
-                module  : Contributors,
-                autoLoad: false
+                autoLoad: false,
+                module  : Contributors
             }
         }
     }

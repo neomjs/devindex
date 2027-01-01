@@ -62,6 +62,66 @@ export const CHILD_ENTRIES = Object.freeze([
     'childapps/inspector/'
 ]);
 
+/**
+ * @summary The shell manifest the assembled production worker reads at `install` to precache one complete build.
+ * @type {String}
+ */
+export const SHELL_MANIFEST = 'devindex-shell.json';
+
+/**
+ * @summary The workspace Main addon that registers DevIndex's worker for the project mount, overriding Neo's
+ * build-directory registration path while keeping its lifecycle and build query.
+ * @type {String}
+ */
+export const SHELL_ADDON = 'WS/DevIndexServiceWorker';
+
+/**
+ * @summary The built production worker the assembly copies to the mount root so its scope covers the bookmark.
+ * @type {String}
+ */
+export const SHELL_WORKER = 'serviceworker.js';
+
+/**
+ * @summary The built worker's location inside the production build, which must exist before the site is assembled.
+ * @type {String}
+ */
+const SHELL_WORKER_SOURCE = 'dist/production/serviceworker.js';
+
+/**
+ * @summary Lists the files the completed shell precaches: the saved root document, the production build's assets
+ * except index data, and the root resource images the production theme CSS references.
+ * @param {String} out The assembled site directory
+ * @returns {String[]} Mount-relative URLs, each starting with `./`
+ */
+export function shellFiles(out) {
+    const
+        files = ['./'],
+        walk  = (relative, include = () => true) => {
+            const folder = path.join(out, relative);
+
+            if (!fs.existsSync(folder)) {
+                return
+            }
+
+            for (const entry of fs.readdirSync(folder, {recursive: true, withFileTypes: true})) {
+                if (!entry.isFile()) {
+                    continue
+                }
+
+                const
+                    full = path.join(entry.parentPath ?? entry.path, entry.name),
+                    rel  = path.relative(out, full).split(path.sep).join('/');
+
+                include(rel) && files.push(`./${rel}`)
+            }
+        };
+
+    walk('dist/production', rel => !rel.includes('/resources/data/'));
+    walk('resources/images');
+
+    return [...new Set(files)].sort()
+}
+
 const HASH_LINKS = `<script>
 document.addEventListener('click', function(event) {
     let {target} = event;
@@ -125,6 +185,7 @@ export function assembleSite({root, dataFile, out, publicBase, receipt, maxUsers
                 `${entry}neo-config.json`,
                 ...CHILD_ENTRIES.flatMap(child => [`${entry}${child}index.html`, `${entry}${child}neo-config.json`])
             ]),
+            SHELL_WORKER_SOURCE,
             ...BUNDLED_BUILDS,
             ...SITE_ASSETS
         ].filter(file => !fs.existsSync(path.join(root, file)));
@@ -177,6 +238,24 @@ export function assembleSite({root, dataFile, out, publicBase, receipt, maxUsers
     }
 
     fs.writeFileSync(path.join(out, 'index.html'), entryPage(read(ENTRIES['dist/production'], 'index.html'), './dist/production/'));
+
+    // The bookmark lives at the mount root, so its worker must be served there too: a worker under `dist/production/`
+    // cannot control `/devindex/`. The production config registers this one addon for its own mount; development,
+    // dist/development and dist/esm keep their entries unchanged.
+    fs.copyFileSync(path.join(out, SHELL_WORKER_SOURCE), path.join(out, SHELL_WORKER));
+
+    const productionConfigPath = path.join(out, 'dist/production/neo-config.json'),
+          productionConfig     = JSON.parse(fs.readFileSync(productionConfigPath, 'utf-8'));
+
+    fs.writeFileSync(productionConfigPath, JSON.stringify({
+        ...productionConfig,
+        mainThreadAddons: [...new Set([...(productionConfig.mainThreadAddons || []), SHELL_ADDON])]
+    }));
+
+    fs.writeFileSync(path.join(out, SHELL_MANIFEST), JSON.stringify({
+        buildId: productionConfig.buildId ?? null,
+        files  : shellFiles(out)
+    }, null, 2));
 
     const written = {
         ...receipt,

@@ -85,6 +85,15 @@ For grid, store, or scroll changes, also run the local E2E suite (requires local
 npm run test-e2e
 ```
 
+For changes to the assembled production shell or its offline worker, build locally and run the offline bookmark
+suite. It assembles a disposable site with synthetic rows, serves it with `Cache-Control: no-store`, and relaunches a
+persistent headless Chromium profile offline before its first navigation:
+
+```bash
+npm run build-all -- -l no -p no
+npm run test-offline
+```
+
 Never commit pipeline data under `apps/devindex/resources/data/` — `npm run check-data-tracking` enforces this in CI.
 See [Frontend Architecture](./learn/frontend/Architecture.md) and [The Data Factory](./learn/data-factory/Intro.md) for
 subsystem details.

@@ -3,7 +3,7 @@ import fs                                            from 'fs';
 import os                                            from 'os';
 import path                                          from 'path';
 import {fileURLToPath}                               from 'url';
-import {CHILD_ENTRIES, ENTRIES, SITE_DATA, assembleSite, entryPage} from '../../../../buildScripts/assemblePagesSite.mjs';
+import {CHILD_ENTRIES, ENTRIES, SHELL_ADDON, SHELL_MANIFEST, SHELL_WORKER, SITE_DATA, assembleSite, entryPage} from '../../../../buildScripts/assemblePagesSite.mjs';
 
 const
     BUNDLED   = ['dist/development', 'dist/production'],
@@ -29,7 +29,7 @@ function fixture(users) {
         development       : {appPath: '../../apps/devindex/app.mjs', basePath: '../../', environment: 'development', mainPath: '../node_modules/neo.mjs/src/Main.mjs', workerBasePath: '../../node_modules/neo.mjs/src/worker/'},
         'dist/development': {appPath: 'apps/devindex/app.mjs', basePath: '../../../../', environment: 'dist/development', mainPath: '../main.js', workerBasePath: '../../'},
         'dist/esm'        : {appPath: 'apps/devindex/app.mjs', basePath: '../../../../', environment: 'dist/esm', mainPath: './Main.mjs', workerBasePath: '../../src/worker/'},
-        'dist/production' : {appPath: 'apps/devindex/app.mjs', basePath: '../../../../', environment: 'dist/production', mainPath: '../main.js', workerBasePath: '../../'}
+        'dist/production' : {appPath: 'apps/devindex/app.mjs', basePath: '../../../../', buildId: 'test-build', environment: 'dist/production', mainPath: '../main.js', mainThreadAddons: ['DragDrop', 'Stylesheet'], workerBasePath: '../../'}
     };
 
     const childConfigs = {
@@ -50,6 +50,9 @@ function fixture(users) {
     }
 
     writeFile('src/MicroLoader.mjs', 'export {}');
+    writeFile('dist/production/serviceworker.js', 'self.oninstall = () => {}');
+    writeFile('dist/production/appworker.js', 'export {}');
+    writeFile('dist/production/main.js', 'export {}');
     writeFile('dist/highlight/highlight.custom.min.js', '');
     writeFile('learn/tree.json', '{"data":[]}');
     writeFile('resources/images/logo.svg', '<svg/>');
@@ -172,6 +175,48 @@ test.describe('buildScripts/assemblePagesSite', () => {
         expect(JSON.parse(page('deploy-receipt.json'))).toEqual(receipt)
     });
 
+    test('the production shell worker sits at the mount root with a build-keyed manifest of one complete build', () => {
+        const
+            options         = fixture('{"l":"a"}\n{"l":"b"}\n'),
+            receipt         = assembleSite(options),
+            {out}           = options,
+            page            = file => fs.readFileSync(path.join(out, file), 'utf-8'),
+            production      = JSON.parse(page('dist/production/neo-config.json')),
+            manifest        = JSON.parse(page(SHELL_MANIFEST));
+
+        // The worker the bookmark's scope needs is served from the mount root, not only under the build directory
+        expect(page(SHELL_WORKER)).toBe('self.oninstall = () => {}');
+        expect(page('dist/production/serviceworker.js')).toBe('self.oninstall = () => {}');
+
+        // Only the production entry registers the shell addon, once, and keeps every other addon
+        expect(production.mainThreadAddons.filter(addon => addon === SHELL_ADDON)).toHaveLength(1);
+        expect(production.mainThreadAddons).toEqual(expect.arrayContaining(['DragDrop', 'WS/DevIndexServiceWorker']));
+        expect(production.buildId).toBeTruthy();
+        expect(manifest.buildId).toBe(production.buildId);
+
+        // The manifest precaches the saved document and the production build, never index data or another environment
+        expect(manifest.files).toContain('./');
+        expect(manifest.files).toContain('./dist/production/apps/devindex/index.html');
+        expect(manifest.files).toContain('./dist/production/main.js');
+        expect(manifest.files).toContain('./dist/production/appworker.js');
+        expect(manifest.files.some(file => file.includes('/resources/data/'))).toBe(false);
+        expect(manifest.files.some(file => file.startsWith('./dist/development/') || file.startsWith('./dist/esm/'))).toBe(false);
+        expect(manifest.files.every(file => file.startsWith('./') && !file.includes('..'))).toBe(true);
+
+        for (const [file, to] of [
+            ['apps/devindex/neo-config.json',          'development'],
+            ['dist/esm/apps/devindex/neo-config.json', 'dist/esm'],
+            ['apps/devindex/childapps/inspector/neo-config.json', 'dist/production']
+        ]) {
+            const config = JSON.parse(page(file));
+
+            expect(config.mainThreadAddons ?? [], `${file} stays off the shell addon`).not.toContain(SHELL_ADDON);
+            expect(config.isGitHubPages, `${file} is marked for Pages (${to})`).toBe(true)
+        }
+
+        expect(receipt.entries['dist/production']).toBe(new URL('dist/production/apps/devindex/', receipt.publicBase).href)
+    });
+
     test('build copies of the index and the pipeline working set stay out of the site, which ships users.jsonl once', () => {
         const options = fixture('{"l":"a"}\n');
 
@@ -227,6 +272,7 @@ test.describe('buildScripts/assemblePagesSite', () => {
             ['dist/development', /no dist\/development\/apps\/devindex\/index\.html/],
             ['dist/esm', /no dist\/esm\/apps\/devindex\/index\.html/],
             ['dist/production/apps/devindex/childapps/inspector/neo-config.json', /no dist\/production\/apps\/devindex\/childapps\/inspector\/neo-config\.json/],
+            ['dist/production/serviceworker.js', /no dist\/production\/serviceworker\.js/],
             ['resources/theme-map.json', /no resources\/theme-map\.json/]
         ]) {
             const options = fixture('{"l":"a"}\n');

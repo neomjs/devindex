@@ -8,7 +8,7 @@ We welcome your contribution. We design meaningful issues, research the problem,
 
 ## Your first ticket in four steps
 
-1. Pick a free [good first issue](https://github.com/neomjs/devindex/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+label%3A%22good+first+issue%22).
+1. Pick a free [good first issue](https://github.com/neomjs/devindex/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee+-is%3Ablocked+label%3A%22good+first+issue%22).
 2. Let your agent read the ticket: how big is it, and does somebody have it already?
 3. Comment `/claim` on the issue and wait for the bot to accept. If someone else holds it, choose another ticket.
 4. Once accepted, start work and link your pull request to that issue.
@@ -95,7 +95,7 @@ This repository follows the canonical Neo.mjs **24-hour contributor claim policy
 claim-responder workflow ([canonical policy in `neomjs/neo` `CONTRIBUTING.md`](https://github.com/neomjs/neo/blob/dev/CONTRIBUTING.md),
 governed by [`neomjs/neo-agent-brain` ADR 0043](https://github.com/neomjs/neo-agent-brain/blob/dev/learn/agentos/decisions/0043-capacity-aware-runway-reviewer-routing-and-fair-claims.md)).
 
-1. For other ready work, see [help wanted](https://github.com/neomjs/devindex/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+1. For other ready work, see [help wanted](https://github.com/neomjs/devindex/issues?q=is%3Aissue+is%3Aopen+-is%3Ablocked+label%3A%22help+wanted%22).
 2. **Every pull request needs an issue.** For a bug or feature without an existing ticket, first
    [open an issue](https://github.com/neomjs/devindex/issues). You can link a fix for a bug you reported without
    claiming it first. A maintainer checks the report and the scope of the fix before admitting it.

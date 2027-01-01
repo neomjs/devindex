@@ -14,6 +14,9 @@ import GitHub         from '../../../../../services/GitHub.mjs';
 import Storage        from '../../../../../services/Storage.mjs';
 import Updater        from '../../../../../services/Updater.mjs';
 
+/** @summary An account of four calendar years, this one included. In June, because the updater reads local time. */
+const createdAt = `${new Date().getFullYear() - 3}-06-01T00:00:00Z`;
+
 test.describe.serial('DevIndex Updater GraphQL budget (#15745)', () => {
     let originalFetchUserData,
         originalGetAllowlist,
@@ -160,7 +163,7 @@ test.describe.serial('DevIndex Updater GraphQL budget (#15745)', () => {
                 return {
                     rateLimit: {cost: 1, limit: 1000, remaining: 999, resetAt: '2026-07-23T10:00:00Z'},
                     user     : {
-                        createdAt               : '2023-01-01T00:00:00Z',
+                        createdAt,
                         followers               : {totalCount: 0},
                         socialAccounts          : {nodes: []},
                         sponsorshipsAsMaintainer: {totalCount: 0}
@@ -210,7 +213,7 @@ test.describe.serial('DevIndex Updater GraphQL budget (#15745)', () => {
                 return {
                     rateLimit: {cost: 1, limit: 1000, remaining: 9, resetAt: '2026-07-23T10:00:00Z'},
                     user     : {
-                        createdAt               : '2023-01-01T00:00:00Z',
+                        createdAt,
                         followers               : {totalCount: 0},
                         socialAccounts          : {nodes: []},
                         sponsorshipsAsMaintainer: {totalCount: 0}

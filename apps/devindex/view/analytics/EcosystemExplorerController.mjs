@@ -214,7 +214,8 @@ class EcosystemExplorerController extends Controller {
         grid.focus({
             children: true,
             id      : cellId,
-            modality: 'keyboard'
+            modality: 'keyboard',
+            ...(target.restoreFrom ? {restoreFrom: target.restoreFrom} : {})
         });
 
         return true
@@ -489,7 +490,7 @@ class EcosystemExplorerController extends Controller {
             tag         : 'button',
             'aria-label': `Filter leaderboard by organization ${label}`,
             cls         : ['devindex-eco-org-cell', 'devindex-eco-filter-trigger'],
-            ...(row ? {id: `${row.id}__login-trigger`} : {}),
+            ...(row ? {id: `${row.id}__${record?.id ?? label}__login-trigger`} : {}),
             type        : 'button',
             cn
         }
@@ -531,7 +532,7 @@ class EcosystemExplorerController extends Controller {
             tag         : 'button',
             'aria-label': `Filter leaderboard by repository ${label}`,
             cls         : ['devindex-eco-repo-cell', 'devindex-eco-filter-trigger'],
-            ...(row ? {id: `${row.id}__slug-trigger`} : {}),
+            ...(row ? {id: `${row.id}__${record?.id ?? label}__slug-trigger`} : {}),
             type        : 'button',
             cn
         }

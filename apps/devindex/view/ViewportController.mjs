@@ -33,30 +33,14 @@ class ViewportController extends Controller {
         }
     }
 
-    /**
-     * Remembered Ecosystem Explorer row target to refocus on keyboard return to `/ecosystem`.
-     * @member {Object|null} ecosystemReturnTarget=null
-     * @protected
-     */
+    /** @member {Object|null} ecosystemReturnTarget=null */
     ecosystemReturnTarget = null
-    /**
-     * Monotonic token invalidating earlier async card-load / mount focus waiters when routes change.
-     * @member {Number} focusNavigationToken=0
-     * @protected
-     */
-    focusNavigationToken = 0
-    /**
-     * Active cleanup callback detaching any pending `cardLoaded` or `mounted` listener.
-     * @member {Function|null} pendingFocusCleanup=null
-     * @protected
-     */
-    pendingFocusCleanup = null
-    /**
-     * ActiveFilterToolbar pill reference awaiting keyboard focus when `/home` mounts.
-     * @member {String|null} pendingHomeFocusPillRef=null
-     * @protected
-     */
+    /** @member {Function|null} pendingFocusCancel=null */
+    pendingFocusCancel = null
+    /** @member {String|null} pendingHomeFocusPillRef=null */
     pendingHomeFocusPillRef = null
+    /** @member {String|null} returnTriggerId=null */
+    returnTriggerId = null
 
     /**
      * @summary Adds a developer login to the shared head-to-head comparison selection (capped at 5) and syncs the URL when on `/compare`.
@@ -79,33 +63,17 @@ class ViewportController extends Controller {
         return result
     }
 
-    /**
-     * @summary Detaches any pending card-load or mount listener registered for an earlier keyboard focus transition.
-     * @protected
-     */
-    cancelPendingFocusWait() {
-        let me = this;
-
-        me.pendingFocusCleanup?.();
-        me.pendingFocusCleanup = null
-    }
-
-    /**
-     * @summary Clears remembered keyboard filter handoff and Ecosystem Explorer return focus state.
-     */
+    /** @summary Cancels any pending focus wait and clears remembered keyboard filter handoff state. */
     clearKeyboardFilterReturn() {
         let me = this;
 
-        me.ecosystemReturnTarget   = null;
-        me.pendingHomeFocusPillRef = null
+        me.pendingFocusCancel?.();
+        me.pendingFocusCancel = me.ecosystemReturnTarget = me.pendingHomeFocusPillRef = me.returnTriggerId = null
     }
 
-    /**
-     * @summary Cleans up pending focus waiters before controller destruction.
-     * @param {...*} args Destroy arguments forwarded to `super.destroy`.
-     */
+    /** @summary Cancels pending focus waiters before controller destruction. */
     destroy(...args) {
-        this.cancelPendingFocusWait();
+        this.clearKeyboardFilterReturn();
         super.destroy(...args)
     }
 
@@ -121,95 +89,39 @@ class ViewportController extends Controller {
         }
     }
 
-    /**
-     * @summary Waits until the Ecosystem Explorer card and target grid are mounted, then restores keyboard focus onto
-     * the previously chosen organization or repository button.
-     * @param {Object} data           Focus restoration descriptor.
-     * @param {Number} data.requestId Monotonic focus-navigation token guarding against stale transitions.
-     * @param {Object} data.target    Remembered `{dataField, gridRef, recordKey}` return target.
-     * @returns {Promise<Boolean>} True when focus was handed to the remembered grid row trigger.
-     * @protected
-     */
-    async focusEcosystemReturnTarget({requestId, target}) {
-        let me          = this,
-            mainContent = me.getReference('main-content'),
-            ecoCard     = mainContent?.items?.[3];
+    /** @summary Restores keyboard focus onto the remembered Ecosystem Explorer row unless focus moved (`restoreFrom`). @protected */
+    async focusEcosystemReturnTarget(target, restoreFrom=null) {
+        let me      = this,
+            ecoCard = me.getReference('main-content')?.items?.[me.getCardIndex('ecosystem-view', 3)],
+            grid    = ecoCard instanceof Neo.component.Base ? ecoCard.getReference(target?.gridRef) : null;
 
-        if (!mainContent || !target || me.isDestroyed || me.focusNavigationToken !== requestId) {
+        if (!grid || (!grid.mounted && !await me.waitFor(grid, 'mounted', () => grid.mounted))) {
             return false
         }
 
-        if (!(ecoCard instanceof Neo.component.Base)) {
-            ecoCard = await me.waitForCardLoaded({container: mainContent, index: 3, requestId});
-
-            if (!ecoCard || me.isDestroyed || me.focusNavigationToken !== requestId) {
-                return false
-            }
-        }
-
-        let grid = ecoCard.getReference(target.gridRef);
-
-        if (!grid) {
-            return false
-        }
-
-        if (!grid.mounted) {
-            let mounted = await me.waitForComponentMounted({component: grid, requestId});
-
-            if (!mounted || me.isDestroyed || me.focusNavigationToken !== requestId) {
-                return false
-            }
-        }
-
-        return Boolean(await ecoCard.controller?.focusRecord?.(target))
+        return Boolean(await ecoCard.controller?.focusRecord?.({...target, restoreFrom}))
     }
 
-    /**
-     * @summary Waits until `/home` and the active filter pill are mounted and visible, then focuses the pill with
-     * keyboard modality so a second Enter/Space clears the filter instead of activating an unrelated header link.
-     * @param {Object} data           Focus handoff descriptor.
-     * @param {String} data.pillRef   Reference of the active pill (`'organization-filter-pill'` or `'top-repo-filter-pill'`).
-     * @param {Number} data.requestId Monotonic focus-navigation token guarding against stale transitions.
-     * @returns {Promise<Boolean>} True when keyboard focus landed on the active filter pill.
-     * @protected
-     */
-    async focusHomeFilterPill({pillRef, requestId}) {
+    /** @summary Focuses the active `/home` filter pill once mounted unless focus already moved (`restoreFrom`). @protected */
+    async focusHomeFilterPill(pillRef, restoreFrom=null) {
         let me          = this,
             mainContent = me.getReference('main-content'),
-            homeCard    = mainContent?.items?.[0];
-
-        if (!mainContent || !pillRef || me.isDestroyed || me.focusNavigationToken !== requestId) {
-            return false
-        }
+            homeIndex   = me.getCardIndex('home-view', 0),
+            homeCard    = mainContent?.items?.[homeIndex];
 
         if (!(homeCard instanceof Neo.component.Base)) {
-            homeCard = await me.waitForCardLoaded({container: mainContent, index: 0, requestId});
-
-            if (!homeCard || me.isDestroyed || me.focusNavigationToken !== requestId) {
-                return false
-            }
+            homeCard = mainContent && await me.waitFor(mainContent, 'cardLoaded', () =>
+                mainContent.items?.[homeIndex] instanceof Neo.component.Base ? mainContent.items[homeIndex] : null)
         }
 
-        let toolbar = homeCard.getReference('active-filter-toolbar'),
+        let toolbar = homeCard?.getReference('active-filter-toolbar'),
             pill    = toolbar?.getReference(pillRef);
 
-        if (!toolbar || !pill) {
+        if (!pill || (!pill.mounted && !await me.waitFor(pill, 'mounted', () => pill.mounted)) || toolbar.hidden || pill.hidden) {
             return false
         }
 
-        if (!pill.mounted) {
-            let mounted = await me.waitForComponentMounted({component: pill, requestId});
-
-            if (!mounted || me.isDestroyed || me.focusNavigationToken !== requestId) {
-                return false
-            }
-        }
-
-        if (toolbar.hidden || pill.hidden || !pill.mounted) {
-            return false
-        }
-
-        pill.focus({modality: 'keyboard'});
+        pill.focus({modality: 'keyboard', ...(restoreFrom ? {restoreFrom} : {})});
         return true
     }
 
@@ -269,17 +181,22 @@ class ViewportController extends Controller {
 
     /**
      * @summary Resolves a `main-content` card's index by component reference (both before and after lazy load).
-     * @param {String} reference Card item reference name.
+     * @param {String} reference    Card item reference name.
+     * @param {Number} [fallback=-1] Fallback index when no matching reference exists.
      * @returns {Number}
      * @protected
      */
-    getCardIndex(reference) {
+    getCardIndex(reference, fallback=-1) {
         let mainCard = this.getReference?.('main-content'),
             items    = mainCard?.items || [],
             target   = this.getReference?.(reference),
             index    = target ? items.indexOf(target) : -1;
 
-        return index >= 0 ? index : items.findIndex(item => item?.reference === reference)
+        if (index < 0) {
+            index = items.findIndex(item => item?.reference === reference)
+        }
+
+        return index >= 0 ? index : fallback
     }
 
     /**
@@ -302,14 +219,11 @@ class ViewportController extends Controller {
     onAnalyticsRoute(params, value, oldValue) {
         let me = this;
 
-        me.clearKeyboardFilterReturn?.();
-        me.cancelPendingFocusWait?.();
-        me.focusNavigationToken = (me.focusNavigationToken || 0) + 1;
-
+        me.clearKeyboardFilterReturn();
         me.ensureContributorsLoaded();
         me.getReference('controls-toggle-button').disabled = true;
         me.getReference('main-content').layout.activeIndex = 2;
-        me.syncHeaderActiveButton?.('analytics-button')
+        me.syncHeaderActiveButton('analytics-button')
     }
 
     /**
@@ -334,9 +248,7 @@ class ViewportController extends Controller {
             mainCard     = me.getReference('main-content'),
             compareIndex = me.getCardIndex('compare-view');
 
-        me.clearKeyboardFilterReturn?.();
-        me.cancelPendingFocusWait?.();
-        me.focusNavigationToken = (me.focusNavigationToken || 0) + 1;
+        me.clearKeyboardFilterReturn();
 
         if (hashString.includes('compare=')) {
             let routeLogins = CompareService.parseCompareParam(hashString);
@@ -411,8 +323,7 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @summary Toggles the Search & Settings drawer on the Home view and updates its ARIA expanded state.
-     * @param {Object} data Click event payload carrying the toggle button component.
+     * @param {Object} data Button click event payload.
      */
     async onControlsToggleButtonClick(data) {
         let me          = this,
@@ -430,20 +341,17 @@ class ViewportController extends Controller {
         gridWrapper.toggleCls('neo-extend-margin-right');
     }
 
-    /**
-     * @summary Suppresses remembered keyboard row focus restoration when the user navigates to `/ecosystem` via a
-     * pointer click rather than keyboard activation.
-     * @param {Object} data Button click event payload from `HeaderToolbar` or `ActiveFilterToolbar`.
-     */
+    /** @summary Clears row return on pointer click or records keyboard trigger id for `restoreFrom`. */
     onEcosystemNavClick(data) {
-        if (!ViewportController.isKeyboardActivation(data)) {
-            this.ecosystemReturnTarget = null
+        if (ViewportController.isKeyboardActivation(data)) {
+            this.returnTriggerId = data.component?.id || null
+        } else {
+            this.ecosystemReturnTarget = this.returnTriggerId = null
         }
     }
 
     /**
-     * @summary Activates the Ecosystem Explorer card, ensures the shared Contributors store is loaded, and restores
-     * keyboard focus to the previously selected row when returning from a keyboard filter jump.
+     * @summary Activates the Ecosystem Explorer card and restores keyboard row focus on keyboard return.
      * @param {Object} params   Route parameters.
      * @param {Object} value    Active hash route value.
      * @param {Object} oldValue Previous hash route value.
@@ -452,30 +360,26 @@ class ViewportController extends Controller {
         let me           = this,
             mainContent  = me.getReference('main-content'),
             returnTarget = me.ecosystemReturnTarget,
-            requestId;
+            restoreFrom  = me.returnTriggerId;
 
-        me.pendingHomeFocusPillRef = null;
-        me.ecosystemReturnTarget   = null;
-        me.cancelPendingFocusWait?.();
-        requestId = me.focusNavigationToken = (me.focusNavigationToken || 0) + 1;
+        me.clearKeyboardFilterReturn();
 
         if (returnTarget) {
-            me.suppressCardDepartureFocus?.(mainContent)
+            restoreFrom = restoreFrom || me.suppressCardDepartureFocus(mainContent)
         }
 
         me.ensureContributorsLoaded();
         me.getReference('controls-toggle-button').disabled = true;
-        mainContent.layout.activeIndex = 3;
-        me.syncHeaderActiveButton?.('ecosystem-button');
+        mainContent.layout.activeIndex = me.getCardIndex('ecosystem-view', 3);
+        me.syncHeaderActiveButton('ecosystem-button');
 
         if (returnTarget) {
-            me.focusEcosystemReturnTarget?.({requestId, target: returnTarget})
+            me.focusEcosystemReturnTarget(returnTarget, restoreFrom)
         }
     }
 
     /**
-     * @summary Activates the Home leaderboard card, ensures the shared Contributors store is loaded, and moves
-     * keyboard focus to the active filter pill when arriving from a keyboard filter jump.
+     * @summary Activates the Home leaderboard card and focuses the active filter pill on keyboard filter jump.
      * @param {Object} params   Route parameters.
      * @param {Object} value    Active hash route value.
      * @param {Object} oldValue Previous hash route value.
@@ -484,23 +388,24 @@ class ViewportController extends Controller {
         let me             = this,
             mainContent    = me.getReference('main-content'),
             pendingPillRef = me.pendingHomeFocusPillRef,
-            requestId;
+            restoreFrom    = null;
 
+        me.pendingFocusCancel?.();
+        me.pendingFocusCancel      = null;
         me.pendingHomeFocusPillRef = null;
-        me.cancelPendingFocusWait?.();
-        requestId = me.focusNavigationToken = (me.focusNavigationToken || 0) + 1;
+        me.returnTriggerId         = null;
 
         if (pendingPillRef) {
-            me.suppressCardDepartureFocus?.(mainContent)
+            restoreFrom = me.suppressCardDepartureFocus(mainContent)
         }
 
         me.ensureContributorsLoaded();
         me.getReference('controls-toggle-button').disabled = false;
-        mainContent.layout.activeIndex = 0;
-        me.syncHeaderActiveButton?.('home-button');
+        mainContent.layout.activeIndex = me.getCardIndex('home-view', 0);
+        me.syncHeaderActiveButton('home-button');
 
         if (pendingPillRef) {
-            me.focusHomeFilterPill?.({pillRef: pendingPillRef, requestId})
+            me.focusHomeFilterPill(pendingPillRef, restoreFrom)
         }
     }
 
@@ -513,13 +418,10 @@ class ViewportController extends Controller {
     onLearnRoute(params, value, oldValue) {
         let me = this;
 
-        me.clearKeyboardFilterReturn?.();
-        me.cancelPendingFocusWait?.();
-        me.focusNavigationToken = (me.focusNavigationToken || 0) + 1;
-
+        me.clearKeyboardFilterReturn();
         me.getReference('controls-toggle-button').disabled = true;
         me.getReference('main-content').layout.activeIndex = 1;
-        me.syncHeaderActiveButton?.('learn-button')
+        me.syncHeaderActiveButton('learn-button')
     }
 
     /**
@@ -589,20 +491,10 @@ class ViewportController extends Controller {
         }
     }
 
-    /**
-     * @summary Records keyboard filter handoff state before navigating from `/ecosystem` to `/home` so focus moves to
-     * the active filter pill and returns to the chosen grid record when navigating back.
-     * @param {Object} data           Keyboard return metadata.
-     * @param {String} data.dataField Grid column `dataField` holding the trigger button (`'login'` or `'slug'`).
-     * @param {String} data.gridRef   Grid reference (`'organizations-grid'` or `'repositories-grid'`).
-     * @param {String} data.pillRef   Target `ActiveFilterToolbar` pill reference on `/home`.
-     * @param {String} data.recordKey Stable record key in the ecosystem store.
-     */
+    /** @summary Stores keyboard filter handoff and return-row metadata before navigating from `/ecosystem` to `/home`. */
     prepareKeyboardFilterReturn({dataField, gridRef, pillRef, recordKey}) {
-        let me = this;
-
-        me.ecosystemReturnTarget   = {dataField, gridRef, recordKey};
-        me.pendingHomeFocusPillRef = pillRef
+        this.ecosystemReturnTarget   = {dataField, gridRef, recordKey};
+        this.pendingHomeFocusPillRef = pillRef
     }
 
     /**
@@ -645,9 +537,8 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @summary Applies the active viewport theme, updates the theme toggle button, and optionally persists the choice.
-     * @param {String}  theme               Target Neo theme class name.
-     * @param {Boolean} [updateStorage=true] True to persist the selection in local storage.
+     * @param {String}  theme                Target Neo theme name.
+     * @param {Boolean} [updateStorage=true] Whether to persist the selection to LocalStorage.
      */
     setTheme(theme, updateStorage=true) {
         let me      = this,
@@ -672,23 +563,21 @@ class ViewportController extends Controller {
         }
     }
 
-    /**
-     * @summary Clears stale `focusEnterData` on the currently active card before an intentional keyboard route switch
-     * so unmounting the card does not bounce focus back to a previously tabbed header link.
-     * @param {Neo.container.Base|null} mainContent Card layout container switching views.
-     * @protected
-     */
+    /** @summary Clears `focusEnterData` on the departing card subtree until Card layout exposes a departure-focus option. @protected */
     suppressCardDepartureFocus(mainContent) {
-        let activeIndex = mainContent?.layout?.activeIndex,
-            currentCard = Neo.isNumber(activeIndex) ? mainContent.items?.[activeIndex] : null;
+        let card = Neo.isNumber(mainContent?.layout?.activeIndex) ? mainContent.items?.[mainContent.layout.activeIndex] : null;
 
-        if (currentCard instanceof Neo.component.Base) {
-            if ('suppressDepartureFocusReturn' in currentCard) {
-                currentCard.suppressDepartureFocusReturn = true
-            }
-
-            ViewportController.clearSubtreeFocusEnterData(currentCard)
+        if (!(card instanceof Neo.component.Base)) {
+            return null
         }
+
+        for (let stack = [card]; stack.length;) {
+            let node = stack.pop();
+            if (node?.focusEnterData) node.focusEnterData = null;
+            if (Array.isArray(node?.items)) stack.push(...node.items)
+        }
+
+        return card.id || null
     }
 
     /**
@@ -749,133 +638,34 @@ class ViewportController extends Controller {
         }
     }
 
-    /**
-     * @summary Resolves once the lazy card at `index` inside `container` finishes loading, or `null` if superseded.
-     * @param {Object}             data           Wait descriptor.
-     * @param {Neo.container.Base} data.container Card container whose item is loading.
-     * @param {Number}             data.index     Target card index.
-     * @param {Number}             data.requestId Monotonic focus-navigation token guarding against stale transitions.
-     * @returns {Promise<Neo.component.Base|null>} Instantiated card component or null when cancelled.
-     * @protected
-     */
-    waitForCardLoaded({container, index, requestId}) {
-        let me   = this,
-            item = container?.items?.[index];
+    /** @summary Waits for `target`'s `eventName` until `resolveValue()` is truthy, or resolves `null` on cancellation. @protected */
+    waitFor(target, eventName, resolveValue) {
+        let me      = this,
+            current = !me.isDestroyed && resolveValue();
 
-        if (item instanceof Neo.component.Base) {
-            return Promise.resolve(item)
+        if (current) {
+            return Promise.resolve(current)
         }
 
         return new Promise(resolve => {
-            let cleanup, onCardLoaded;
+            let finish  = value => {
+                    target?.un?.(eventName, onEvent, me);
+                    if (me.pendingFocusCancel === cancel) me.pendingFocusCancel = null;
+                    resolve(value)
+                },
+                cancel  = () => finish(null),
+                onEvent = () => {
+                    let value = !me.isDestroyed && resolveValue();
+                    if (value) finish(value)
+                };
 
-            cleanup = () => {
-                container?.un?.('cardLoaded', onCardLoaded, me);
-
-                if (me.pendingFocusCleanup === cleanup) {
-                    me.pendingFocusCleanup = null
-                }
-
-                resolve(null)
-            };
-
-            onCardLoaded = () => {
-                let loaded = container?.items?.[index];
-
-                if (loaded instanceof Neo.component.Base) {
-                    container.un('cardLoaded', onCardLoaded, me);
-
-                    if (me.pendingFocusCleanup === cleanup) {
-                        me.pendingFocusCleanup = null
-                    }
-
-                    resolve(me.focusNavigationToken === requestId ? loaded : null)
-                }
-            };
-
-            me.cancelPendingFocusWait();
-            me.pendingFocusCleanup = cleanup;
-            container.on('cardLoaded', onCardLoaded, me)
+            me.pendingFocusCancel?.();
+            me.pendingFocusCancel = cancel;
+            target.on(eventName, onEvent, me)
         })
     }
 
-    /**
-     * @summary Resolves once `component` fires `mounted` (or immediately if already mounted), returning `false` if superseded.
-     * @param {Object}             data           Wait descriptor.
-     * @param {Neo.component.Base} data.component Target component awaiting DOM mount.
-     * @param {Number}             data.requestId Monotonic focus-navigation token guarding against stale transitions.
-     * @returns {Promise<Boolean>} True when the component is mounted and this request is still active.
-     * @protected
-     */
-    waitForComponentMounted({component, requestId}) {
-        let me = this;
-
-        if (!component) {
-            return Promise.resolve(false)
-        }
-
-        if (component.mounted) {
-            return Promise.resolve(me.focusNavigationToken === requestId)
-        }
-
-        return new Promise(resolve => {
-            let cleanup, onMounted;
-
-            cleanup = () => {
-                component.un?.('mounted', onMounted, me);
-
-                if (me.pendingFocusCleanup === cleanup) {
-                    me.pendingFocusCleanup = null
-                }
-
-                resolve(false)
-            };
-
-            onMounted = () => {
-                component.un?.('mounted', onMounted, me);
-
-                if (me.pendingFocusCleanup === cleanup) {
-                    me.pendingFocusCleanup = null
-                }
-
-                resolve(!me.isDestroyed && me.focusNavigationToken === requestId && Boolean(component.mounted))
-            };
-
-            me.cancelPendingFocusWait();
-            me.pendingFocusCleanup = cleanup;
-            component.on('mounted', onMounted, me)
-        })
-    }
-
-    /**
-     * @summary Clears `focusEnterData` across `component` and its descendant items to avoid stale departure focus return.
-     * @param {Neo.component.Base|Object|null} component Root component whose subtree metadata should be cleared.
-     * @static
-     */
-    static clearSubtreeFocusEnterData(component) {
-        if (!component || typeof component !== 'object') {
-            return
-        }
-
-        if (component.focusEnterData) {
-            component.focusEnterData = null
-        }
-
-        let {items} = component,
-            i       = 0,
-            len     = Array.isArray(items) ? items.length : 0;
-
-        for (; i < len; i++) {
-            ViewportController.clearSubtreeFocusEnterData(items[i])
-        }
-    }
-
-    /**
-     * @summary Identifies keyboard-initiated button activations (`detail === 0` with no pointer device) versus mouse/touch clicks.
-     * @param {Object|null} eventData Serialized DOM click event payload.
-     * @returns {Boolean} True when the click originated from keyboard activation.
-     * @static
-     */
+    /** @summary Identifies keyboard button activations (`detail === 0`, no pointer device) versus mouse/touch clicks. @static */
     static isKeyboardActivation(eventData) {
         return Boolean(eventData && eventData.detail === 0 && !eventData.pointerType)
     }

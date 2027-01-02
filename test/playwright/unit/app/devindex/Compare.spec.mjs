@@ -272,37 +272,25 @@ test.describe('DevIndex.view.ViewportController single-address URL hydration and
                   ],
                   layout: cardLayout
               },
-              controller = {
-                  addCompareLogin         : ViewportController.prototype.addCompareLogin,
-                  component               : {
+              controller = Object.assign(Object.create(ViewportController.prototype), {
+                  component       : {
                       cls     : [],
                       getTheme: Component.prototype.getTheme,
                       parent  : null,
                       theme   : null,
                       windowId
                   },
-                  defaultHash             : '/home',
-                  ensureContributorsLoaded: ViewportController.prototype.ensureContributorsLoaded,
-                  getCardIndex            : ViewportController.prototype.getCardIndex,
+                  defaultHash     : '/home',
                   getReference(ref) {
                       if (ref === 'controls-toggle-button') return toggleBtn;
                       if (ref === 'main-content') return mainCard;
                       return mainCard.items.find(item => item?.reference === ref && item.isConstructed) || null
                   },
-                  getState                : key => state[key],
-                  getStateProvider        : () => ({getStore: key => key === 'contributors' ? storeStub : null}),
-                  isCompareViewActive     : ViewportController.prototype.isCompareViewActive,
-                  onClearCompare          : ViewportController.prototype.onClearCompare,
-                  onCompareRoute          : ViewportController.prototype.onCompareRoute,
-                  onOpenCompareView       : ViewportController.prototype.onOpenCompareView,
-                  removeCompareLogin      : ViewportController.prototype.removeCompareLogin,
-                  setCompareLogins        : ViewportController.prototype.setCompareLogins,
-                  setState                : (key, value) => state[key] = value,
-                  setTheme                : ViewportController.prototype.setTheme,
-                  syncCompareRoute        : ViewportController.prototype.syncCompareRoute,
-                  toggleCompareLogin      : ViewportController.prototype.toggleCompareLogin,
+                  getState        : key => state[key],
+                  getStateProvider: () => ({getStore: key => key === 'contributors' ? storeStub : null}),
+                  setState        : (key, value) => state[key] = value,
                   windowId
-              };
+              });
 
         return {cardLayout, controller, mainCard, routes, state, storeStub, toggleBtn}
     }

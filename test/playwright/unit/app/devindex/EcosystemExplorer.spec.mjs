@@ -573,12 +573,10 @@ test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToo
                   'learn-button'          : {id: 'learn-btn'},
                   'main-content'          : {layout: activeLayout}
               },
-              stubController = {
-                  ensureContributorsLoaded: ViewportController.prototype.ensureContributorsLoaded,
-                  getReference            : ref => refs[ref] || null,
-                  getStateProvider        : () => ({getStore: () => mockStore}),
-                  syncHeaderActiveButton  : ViewportController.prototype.syncHeaderActiveButton
-              };
+              stubController = Object.assign(Object.create(ViewportController.prototype), {
+                  getReference    : ref => refs[ref] || null,
+                  getStateProvider: () => ({getStore: () => mockStore})
+              });
 
         ViewportController.prototype.onLearnRoute.call(stubController);
         expect(loadCalls).toBe(0);
@@ -615,12 +613,15 @@ test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToo
         expect(JSON.stringify(xssRepoCell)).not.toContain('"html"');
         expect(JSON.stringify(xssTopCell)).not.toContain('"html"');
 
-        // Stable trigger button IDs preserve focus across resize/sort VDOM re-renders
-        const stableOrgCell  = EcosystemExplorerController.prototype.renderOrganizationCell.call(rendererScope, {record: {avatarUrl: null}, row: {id: 'body-1__row-0'}, value: 'neomjs'}),
-              stableRepoCell = EcosystemExplorerController.prototype.renderRepositoryCell.call(rendererScope, {record: {name: 'neo', owner: 'neomjs'}, row: {id: 'body-2__row-0'}, value: 'neomjs/neo'});
+        // Record-bound trigger button IDs keep focus tied to the record, not a recycled DOM row slot
+        const stableOrgCell  = EcosystemExplorerController.prototype.renderOrganizationCell.call(rendererScope, {record: {avatarUrl: null, id: 'neomjs'}, row: {id: 'body-1__row-0'}, value: 'neomjs'}),
+              otherOrgCell   = EcosystemExplorerController.prototype.renderOrganizationCell.call(rendererScope, {record: {avatarUrl: null, id: 'vitejs'}, row: {id: 'body-1__row-0'}, value: 'vitejs'}),
+              stableRepoCell = EcosystemExplorerController.prototype.renderRepositoryCell.call(rendererScope, {record: {id: 'neomjs/neo', name: 'neo', owner: 'neomjs'}, row: {id: 'body-2__row-0'}, value: 'neomjs/neo'});
 
-        expect(stableOrgCell.id).toBe('body-1__row-0__login-trigger');
-        expect(stableRepoCell.id).toBe('body-2__row-0__slug-trigger');
+        expect(stableOrgCell.id).toBe('body-1__row-0__neomjs__login-trigger');
+        expect(otherOrgCell.id).toBe('body-1__row-0__vitejs__login-trigger');
+        expect(otherOrgCell.id).not.toBe(stableOrgCell.id);
+        expect(stableRepoCell.id).toBe('body-2__row-0__neomjs/neo__slug-trigger');
 
         // Layout uses CSS-driven base layout (no inline flex beating responsive media queries) & visitor-facing copy
         const panelsCfg = EcosystemExplorerContainer.config.items.find(item => item?.reference === 'ecosystem-panels'),
@@ -740,7 +741,7 @@ test.describe('DevIndex Ecosystem Explorer — keyboard focus handoff & return',
             orgPill.mounted = true;
             await Promise.resolve();
 
-            expect(focusCalls.some(c => c.id === orgPill.id && c.modality === 'keyboard')).toBe(true);
+            expect(focusCalls.some(c => c.id === orgPill.id && c.modality === 'keyboard' && c.restoreFrom === explorer.id)).toBe(true);
 
             // 2. Pointer navigation to /ecosystem clears ecosystemReturnTarget (AC-4)
             vpController.onEcosystemNavClick({detail: 1, pointerType: 'mouse'});
@@ -761,13 +762,14 @@ test.describe('DevIndex Ecosystem Explorer — keyboard focus handoff & return',
                 recordKey: 'neomjs/neo'
             });
 
-            // Keyboard Enter on Ecosystem nav button preserves ecosystemReturnTarget (AC-3)
-            vpController.onEcosystemNavClick({detail: 0, pointerType: ''});
+            // Keyboard Enter on Ecosystem nav button preserves ecosystemReturnTarget and records restoreFrom trigger (AC-3)
+            vpController.onEcosystemNavClick({component: {id: 'eco-btn'}, detail: 0, pointerType: ''});
             expect(vpController.ecosystemReturnTarget).toEqual({
                 dataField: 'slug',
                 gridRef  : 'repositories-grid',
                 recordKey: 'neomjs/neo'
             });
+            expect(vpController.returnTriggerId).toBe('eco-btn');
 
             // 4. Mouse click on an organization clears keyboard handoff & never steals focus onto the pill (AC-4)
             focusCalls.length = 0;

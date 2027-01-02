@@ -383,8 +383,7 @@ test.describe('DevIndex Country & Region Analytics', () => {
               },
               toggleBtn  = {disabled: false},
               cardLayout = {activeIndex: 0},
-              ctrlStub   = {
-                  ensureContributorsLoaded: ViewportController.prototype.ensureContributorsLoaded,
+              ctrlStub   = Object.assign(Object.create(ViewportController.prototype), {
                   getReference(ref) {
                       if (ref === 'controls-toggle-button') return toggleBtn;
                       if (ref === 'main-content') return {layout: cardLayout};
@@ -393,7 +392,7 @@ test.describe('DevIndex Country & Region Analytics', () => {
                   getStateProvider() {
                       return {getStore: key => key === 'contributors' ? storeStub : null}
                   }
-              };
+              });
 
         // Learn route must NOT trigger contributors.load()
         ViewportController.prototype.onLearnRoute.call(ctrlStub);

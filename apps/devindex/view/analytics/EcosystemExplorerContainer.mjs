@@ -1,9 +1,8 @@
-import Container          from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import Controller         from './EcosystemExplorerController.mjs';
-import Grid               from '../../../../node_modules/neo.mjs/src/grid/Container.mjs';
-import StateProvider      from './EcosystemExplorerStateProvider.mjs';
-import TextField          from '../../../../node_modules/neo.mjs/src/form/field/Text.mjs';
-import ViewportController from '../ViewportController.mjs';
+import Container     from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import Controller    from './EcosystemExplorerController.mjs';
+import Grid          from '../../../../node_modules/neo.mjs/src/grid/Container.mjs';
+import StateProvider from './EcosystemExplorerStateProvider.mjs';
+import TextField     from '../../../../node_modules/neo.mjs/src/form/field/Text.mjs';
 
 const numberFormatter = new Intl.NumberFormat();
 
@@ -336,31 +335,6 @@ class EcosystemExplorerContainer extends Container {
          * @reactive
          */
         stateProvider: StateProvider
-    }
-
-    /**
-     * Suppresses engine departure focus restoration on the next unmount when keyboard activation is handing focus
-     * directly to the active filter pill on `/home`.
-     * @member {Boolean} suppressDepartureFocusReturn=false
-     */
-    suppressDepartureFocusReturn = false
-
-    /**
-     * @summary Clears stale departure focus-return metadata across this view's subtree before unmounting when an
-     * intentional keyboard transition owns the next focus target.
-     * @param {Boolean} value    New mounted state.
-     * @param {Boolean} oldValue Previous mounted state.
-     * @protected
-     */
-    afterSetMounted(value, oldValue) {
-        let me = this;
-
-        if (oldValue !== undefined && !value && me.suppressDepartureFocusReturn) {
-            me.suppressDepartureFocusReturn = false;
-            ViewportController.clearSubtreeFocusEnterData(me)
-        }
-
-        super.afterSetMounted(value, oldValue)
     }
 }
 

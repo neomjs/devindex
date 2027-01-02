@@ -71,9 +71,20 @@ class ViewportController extends Controller {
         me.pendingFocusCancel = me.ecosystemReturnTarget = me.pendingHomeFocusPillRef = me.returnTriggerId = null
     }
 
-    /** @summary Cancels pending focus waiters before controller destruction. */
+    /**
+     * @summary Cancels pending focus waiters and detaches saved-views store listeners before destruction.
+     * @param {...*} args Destroy arguments forwarded to `super.destroy`.
+     */
     destroy(...args) {
-        this.clearKeyboardFilterReturn();
+        let me         = this,
+            savedViews = me.getSavedViewsStore?.();
+
+        me.clearKeyboardFilterReturn();
+        savedViews?.un?.({
+            watchlistChange: me.onWatchlistChange,
+            scope          : me
+        });
+
         super.destroy(...args)
     }
 
@@ -200,6 +211,21 @@ class ViewportController extends Controller {
     }
 
     /**
+     * @summary Resolves the shared `DevIndex.store.SavedViews` instance from the Viewport state provider.
+     * @returns {DevIndex.store.SavedViews|null} Shared saved-views store or null when unavailable.
+     * @protected
+     */
+    getSavedViewsStore() {
+        let component = this.component;
+
+        if (!component?.getStateProvider) {
+            return null
+        }
+
+        return component.getStateProvider()?.getStore?.('savedViews') || null
+    }
+
+    /**
      * @summary Returns `true` while the lazy-loaded Compare card is the active viewport card.
      * @returns {Boolean}
      * @protected
@@ -319,7 +345,19 @@ class ViewportController extends Controller {
             if (value.devindexAnimateGridVisuals !== null) {
                 me.setState('animateGridVisuals', value.devindexAnimateGridVisuals === 'true')
             }
-        })
+        });
+
+        let savedViews = me.getSavedViewsStore?.();
+
+        if (savedViews) {
+            savedViews.windowId = me.windowId;
+            savedViews.on({
+                watchlistChange: me.onWatchlistChange,
+                scope          : me
+            });
+            me.setState('watchlistLogins', savedViews.watchlist.slice());
+            savedViews.loadFromStorage()
+        }
     }
 
     /**
@@ -491,6 +529,18 @@ class ViewportController extends Controller {
         }
     }
 
+    /**
+     * @summary Mirrors `SavedViews` watchlist updates into `ViewportStateProvider` so inline and popped-out views react immediately.
+     * @param {Object}   data           Watchlist change payload.
+     * @param {String[]} data.watchlist Updated normalized watchlist logins.
+     * @protected
+     */
+    onWatchlistChange(data) {
+        let watchlist = Array.isArray(data?.watchlist) ? data.watchlist.slice() : [];
+
+        this.setState('watchlistLogins', watchlist)
+    }
+
     /** @summary Stores keyboard filter handoff and return-row metadata before navigating from `/ecosystem` to `/home`. */
     prepareKeyboardFilterReturn({dataField, gridRef, pillRef, recordKey}) {
         this.ecosystemReturnTarget   = {dataField, gridRef, recordKey};
@@ -636,6 +686,21 @@ class ViewportController extends Controller {
             ...me.addCompareLogin(cleaned),
             removed: false
         }
+    }
+
+    /**
+     * @summary Toggles a contributor login in or out of the persistent local watchlist.
+     * @param {String} login GitHub login to bookmark or unbookmark.
+     * @returns {{bookmarked: Boolean, login: String, watchlist: String[]}|null} Updated watchlist toggle result or null when unavailable.
+     */
+    toggleWatchlistLogin(login) {
+        let savedViews = this.getSavedViewsStore?.();
+
+        if (!savedViews) {
+            return null
+        }
+
+        return savedViews.toggleBookmark(login)
     }
 
     /** @summary Waits for `target`'s `eventName` until `resolveValue()` is truthy, or resolves `null` on cancellation. @protected */

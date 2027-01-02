@@ -1,4 +1,5 @@
 import Contributors  from '../store/Contributors.mjs';
+import SavedViews    from '../store/SavedViews.mjs';
 import StateProvider from '../../../node_modules/neo.mjs/src/state/Provider.mjs';
 
 /**
@@ -40,7 +41,12 @@ class ViewportStateProvider extends StateProvider {
              * Values are: large, medium, small, x-small, null
              * @member {String|null} data.size
              */
-            size: null
+            size: null,
+            /**
+             * Normalized lowercase GitHub logins currently bookmarked in the local watchlist.
+             * @member {String[]} data.watchlistLogins=[]
+             */
+            watchlistLogins: []
         },
         /**
          * @member {Object} stores
@@ -50,6 +56,9 @@ class ViewportStateProvider extends StateProvider {
             contributors: {
                 autoLoad: false,
                 module  : Contributors
+            },
+            savedViews: {
+                module: SavedViews
             }
         }
     }

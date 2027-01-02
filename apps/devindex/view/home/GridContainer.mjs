@@ -1,25 +1,25 @@
 import BaseGridContainer from '../../../../node_modules/neo.mjs/src/grid/Container.mjs';
 import Heuristics        from './component/Heuristics.mjs';
 
-const DATA_MODE_PREFIXES = {
-    commits: 'c',
-    private: 'p',
-    public : 'pu',
-    total  : ''
-};
-
-const DATA_MODE_TOTAL_FIELDS = {
-    commits: 'totalCommits',
-    private: 'totalPrivateContributions',
-    public : 'totalPublicContributions',
-    total  : 'totalContributions'
-};
-
-const TOTAL_CONTRIBUTION_FIELDS = new Set(Object.values(DATA_MODE_TOTAL_FIELDS));
-
-const regexYearColumn = /^(c|p|pu)?y\d{4}$/;
+const
+    dataModePrefixes = {
+        commits: 'c',
+        private: 'p',
+        public : 'pu',
+        total  : ''
+    },
+    dataModeTotalFields = {
+        commits: 'totalCommits',
+        private: 'totalPrivateContributions',
+        public : 'totalPublicContributions',
+        total  : 'totalContributions'
+    },
+    totalContributionFields = new Set(Object.values(dataModeTotalFields)),
+    regexYearColumn         = /^(c|p|pu)?y\d{4}$/;
 
 /**
+ * @summary Main leaderboard grid supporting dynamic contribution data modes, yearly heatmap columns, and live sparklines.
+ *
  * @class DevIndex.view.home.GridContainer
  * @extends Neo.grid.Container
  */
@@ -95,8 +95,8 @@ class GridContainer extends BaseGridContainer {
         let me           = this,
             {store}      = me,
             activeSorter = store?.sorters?.[0],
-            prefix       = DATA_MODE_PREFIXES[value] ?? '',
-            totalField   = DATA_MODE_TOTAL_FIELDS[value] ?? DATA_MODE_TOTAL_FIELDS.total;
+            prefix       = dataModePrefixes[value] ?? '',
+            totalField   = dataModeTotalFields[value] ?? dataModeTotalFields.total;
 
         // 1. Update Column DataFields & Components
         me.columns.items.forEach(column => {
@@ -106,7 +106,7 @@ class GridContainer extends BaseGridContainer {
             if (regexYearColumn.test(dataField)) {
                 // Switch between 'y2020', 'cy2020', 'py2020', 'puy2020'
                 newDataField = prefix + 'y' + dataField.slice(-4)
-            } else if (TOTAL_CONTRIBUTION_FIELDS.has(dataField)) {
+            } else if (totalContributionFields.has(dataField)) {
                 newDataField = totalField
             } else if (dataField === 'activity') {
                 // Update Sparkline Component to read from correct prefix while keeping usePulse binding
@@ -121,12 +121,10 @@ class GridContainer extends BaseGridContainer {
 
         // 2. Update Active Sorter if needed
         if (activeSorter) {
-            let {property} = activeSorter;
+            let mapped = GridContainer.mapSortPropertyForDataMode(activeSorter.property, value);
 
-            if (regexYearColumn.test(property)) {
-                activeSorter.property = prefix + 'y' + property.slice(-4)
-            } else if (TOTAL_CONTRIBUTION_FIELDS.has(property)) {
-                activeSorter.property = totalField
+            if (mapped && mapped !== activeSorter.property) {
+                activeSorter.property = mapped
             }
         }
 
@@ -317,7 +315,7 @@ class GridContainer extends BaseGridContainer {
      * @returns {Function} Cell component config factory returning `{bind, values}`.
      */
     createActivitySparklineComponent(dataMode=this.dataMode) {
-        let prefix = DATA_MODE_PREFIXES[dataMode] ?? '';
+        let prefix = dataModePrefixes[dataMode] ?? '';
 
         return ({record}) => {
             let data    = [],
@@ -336,33 +334,77 @@ class GridContainer extends BaseGridContainer {
     }
 
     /**
-     * @param {Object} opts
+     * @summary Maps a total-contribution, year, or topRepo sort property to the matching field for `dataMode`.
+     * @param {String} property Candidate sort property name.
+     * @param {String} dataMode Contribution metric mode (`'total'`, `'public'`, `'private'`, or `'commits'`).
+     * @returns {String} Resolved store sort property for the target data mode.
+     * @static
+     */
+    static mapSortPropertyForDataMode(property, dataMode) {
+        if (!property || typeof property !== 'string') {
+            return dataModeTotalFields[dataMode] ?? dataModeTotalFields.total
+        }
+
+        if (property === 'topRepo') {
+            return 'topRepoCount'
+        }
+
+        if (regexYearColumn.test(property)) {
+            let prefix = dataModePrefixes[dataMode] ?? '';
+
+            return prefix + 'y' + property.slice(-4)
+        }
+
+        if (totalContributionFields.has(property)) {
+            return dataModeTotalFields[dataMode] ?? dataModeTotalFields.total
+        }
+
+        return property
+    }
+
+    /**
+     * @summary Applies column header sort requests after remapping mode-specific total and year fields.
+     * @param {Object} opts Sort request payload containing `property` and `direction`.
      */
     onSortColumn(opts) {
         let me         = this,
             {dataMode} = me,
-            sortOpts   = {...opts},
-            prefix;
+            sortOpts   = {...opts};
 
-        if (sortOpts.property === 'topRepo') {
-            sortOpts.property = 'topRepoCount';
-        }
-
-        // Intercept sort on year columns to use correct field
-        if (dataMode !== 'total') {
-            if (regexYearColumn.test(sortOpts.property)) {
-                prefix = DATA_MODE_PREFIXES[dataMode] ?? '';
-
-                if (prefix) {
-                    sortOpts.property = prefix + 'y' + sortOpts.property.slice(-4)
-                }
-            } else if (sortOpts.property === 'totalContributions') {
-                sortOpts.property = DATA_MODE_TOTAL_FIELDS[dataMode] ?? sortOpts.property
-            }
-        }
+        sortOpts.property = GridContainer.mapSortPropertyForDataMode(sortOpts.property, dataMode);
 
         me.store.sort(sortOpts);
         me.removeSortingCss(opts.property)
+    }
+
+    /**
+     * @summary Synchronizes column header sort visuals and `aria-sort` state after a programmatic store sort
+     * without triggering redundant header `sort` events.
+     * @param {String|null} property  Active store sort property.
+     * @param {String|null} direction Active sort direction (`'ASC'` or `'DESC'`), or null to clear.
+     */
+    syncHeaderSortState(property, direction) {
+        let me          = this,
+            headerField = property === 'topRepoCount' ? 'topRepo' : property;
+
+        me.removeSortingCss(headerField);
+
+        if (!headerField || !direction) {
+            return
+        }
+
+        me.headerWrapper?.getToolbars().forEach(toolbar => {
+            toolbar.items.forEach(button => {
+                if (button.dataField === headerField) {
+                    button._isSorted         = direction;
+                    button.vdom['aria-sort'] = direction === 'ASC' ? 'ascending' : 'descending';
+                    button.removeAddCls(
+                        direction === 'ASC' ? ['neo-sort-desc', 'neo-sort-hidden'] : ['neo-sort-asc', 'neo-sort-hidden'],
+                        direction === 'ASC' ? 'neo-sort-asc' : 'neo-sort-desc'
+                    )
+                }
+            })
+        })
     }
 }
 

@@ -89,10 +89,21 @@
         }
     }
 
-    .profile-compare-button {
-        box-sizing   : border-box;
+    .profile-cta-actions {
+        gap          : 0.5em;
         margin-bottom: 1em;
-        width        : 100%;
+
+        .profile-watchlist-button,
+        .profile-compare-button {
+            box-sizing: border-box;
+            width     : 100%;
+        }
+
+        .profile-watchlist-button.pressed {
+            background-color: var(--neo-color-background-accent-subtle);
+            border-color    : var(--neo-color-border-accent);
+            color           : var(--neo-color-text-accent);
+        }
     }
 
     .profile-bio {

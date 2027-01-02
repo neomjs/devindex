@@ -1,4 +1,5 @@
 import * as selection from '../../../../node_modules/neo.mjs/src/selection/grid/_export.mjs';
+import Button         from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
 import CheckBox       from '../../../../node_modules/neo.mjs/src/form/field/CheckBox.mjs';
 import ComboBox       from '../../../../node_modules/neo.mjs/src/form/field/ComboBox.mjs';
 import Container      from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
@@ -6,8 +7,12 @@ import Country        from '../../../../node_modules/neo.mjs/src/form/field/Coun
 import Profile        from './ProfileContainer.mjs';
 import Radio          from '../../../../node_modules/neo.mjs/src/form/field/Radio.mjs';
 import TabContainer   from '../../../../node_modules/neo.mjs/src/tab/Container.mjs';
+import TextArea       from '../../../../node_modules/neo.mjs/src/form/field/TextArea.mjs';
 
 /**
+ * @summary Collapsible right-hand drawer providing search filters, data-mode selectors, watchlist and saved-view
+ * preset controls, contributor profile inspection, and grid performance settings.
+ *
  * @class DevIndex.view.home.ControlsContainer
  * @extends Neo.container.Base
  */
@@ -65,6 +70,7 @@ class ControlsContainer extends Container {
                     labelText    : 'Username',
                     listeners    : {change: 'onFilterChange'},
                     name         : 'login',
+                    reference    : 'login-field',
                     style        : {marginTop: '.3em'},
                     width        : 200
                 }, {
@@ -75,6 +81,7 @@ class ControlsContainer extends Container {
                     labelText    : 'Fullname',
                     listeners    : {change: 'onFilterChange'},
                     name         : 'name',
+                    reference    : 'name-field',
                     style        : {marginTop: '.3em'},
                     width        : 200
                 }, {
@@ -85,6 +92,7 @@ class ControlsContainer extends Container {
                     labelText    : 'Bio Search',
                     listeners    : {change: 'onFilterChange'},
                     name         : 'bio',
+                    reference    : 'bio-field',
                     style        : {marginTop: '.3em'},
                     width        : 200
                 }, {
@@ -100,6 +108,7 @@ class ControlsContainer extends Container {
                     labelText     : '',
                     listeners     : {change: 'onDataModeChange'},
                     name          : 'dataMode',
+                    reference     : 'data-mode-total',
                     valueLabel    : 'Total Contributions',
                     width         : 200
                 }, {
@@ -110,6 +119,7 @@ class ControlsContainer extends Container {
                     labelText     : '',
                     listeners     : {change: 'onDataModeChange'},
                     name          : 'dataMode',
+                    reference     : 'data-mode-public',
                     style         : {marginTop: '.3em'},
                     valueLabel    : 'Public Contributions',
                     width         : 200
@@ -121,6 +131,7 @@ class ControlsContainer extends Container {
                     labelText     : '',
                     listeners     : {change: 'onDataModeChange'},
                     name          : 'dataMode',
+                    reference     : 'data-mode-private',
                     style         : {marginTop: '.3em'},
                     valueLabel    : 'Private Contributions',
                     width         : 200
@@ -132,6 +143,7 @@ class ControlsContainer extends Container {
                     labelText     : '',
                     listeners     : {change: 'onDataModeChange'},
                     name          : 'dataMode',
+                    reference     : 'data-mode-commits',
                     style         : {marginTop: '.3em'},
                     valueLabel    : 'Total Commits',
                     width         : 200
@@ -140,20 +152,140 @@ class ControlsContainer extends Container {
                     style: {marginTop: '1em'},
                     text : 'Filters'
                 }, {
-                    module       : CheckBox,
-                    checked      : false,
-                    hideLabel    : true,
-                    listeners    : {change: 'onHireableChange'},
-                    valueLabel   : 'Hireable Only',
-                    width        : 200
+                    module    : CheckBox,
+                    checked   : false,
+                    hideLabel : true,
+                    listeners : {change: 'onHireableChange'},
+                    reference : 'hireable-checkbox',
+                    valueLabel: 'Hireable Only',
+                    width     : 200
                 }, {
-                    module       : CheckBox,
-                    checked      : false,
-                    hideLabel    : true,
-                    listeners    : {change: 'onHideAutomationChange'},
-                    style        : {marginTop: '.3em'},
-                    valueLabel   : 'Hide Commit Ratio > 90%',
-                    width        : 200
+                    module    : CheckBox,
+                    checked   : false,
+                    hideLabel : true,
+                    listeners : {change: 'onHideAutomationChange'},
+                    reference : 'hide-automation-checkbox',
+                    style     : {marginTop: '.3em'},
+                    valueLabel: 'Hide Commit Ratio > 90%',
+                    width     : 200
+                }, {
+                    module    : CheckBox,
+                    bind      : {
+                        valueLabel: data => data.watchlistLogins?.length
+                            ? `Watchlist Only (${data.watchlistLogins.length})`
+                            : 'Watchlist Only'
+                    },
+                    checked   : false,
+                    cls       : ['devindex-watchlist-filter'],
+                    hideLabel : true,
+                    listeners : {change: 'onWatchlistOnlyChange'},
+                    name      : 'watchlistOnly',
+                    reference : 'watchlist-only-checkbox',
+                    valueLabel: 'Watchlist Only',
+                    width     : 200
+                }, {
+                    ntype : 'container',
+                    cls   : ['devindex-saved-views-section'],
+                    layout: {ntype: 'vbox', align: 'stretch'},
+                    items : [{
+                        ntype: 'label',
+                        cls  : ['devindex-saved-views-heading'],
+                        text : 'Saved Views'
+                    }, {
+                        ntype        : 'textfield',
+                        clearable    : true,
+                        cls          : ['devindex-preset-name-field'],
+                        domListeners : [{keydown: 'onPresetNameKeyDown'}],
+                        editable     : true,
+                        labelPosition: 'inline',
+                        labelText    : 'Preset Name',
+                        reference    : 'preset-name-field'
+                    }, {
+                        module   : Button,
+                        cls      : ['devindex-save-view-button'],
+                        handler  : 'onSavePresetClick',
+                        iconCls  : 'fa-solid fa-bookmark',
+                        reference: 'save-view-button',
+                        text     : 'Save View',
+                        ui       : 'secondary'
+                    }, {
+                        ntype    : 'container',
+                        cls      : ['devindex-saved-presets-list'],
+                        layout   : {ntype: 'vbox', align: 'stretch'},
+                        reference: 'saved-presets-list',
+                        items    : [{
+                            ntype: 'component',
+                            cls  : ['devindex-saved-presets-empty'],
+                            text : 'No saved views yet'
+                        }]
+                    }, {
+                        ntype : 'container',
+                        cls   : ['devindex-saved-views-io-actions'],
+                        layout: {ntype: 'hbox', align: 'center'},
+                        items : [{
+                            module   : Button,
+                            ariaLabel: 'Export saved views and watchlist as JSON',
+                            cls      : ['devindex-views-io-button'],
+                            flex     : 1,
+                            handler  : 'onExportViewsClick',
+                            iconCls  : 'fa-solid fa-copy',
+                            reference: 'export-views-button',
+                            text     : 'Export',
+                            ui       : 'secondary'
+                        }, {
+                            module   : Button,
+                            ariaLabel: 'Import saved views and watchlist from JSON',
+                            cls      : ['devindex-views-io-button'],
+                            flex     : 1,
+                            handler  : 'onToggleImportViewsClick',
+                            iconCls  : 'fa-solid fa-file-import',
+                            reference: 'toggle-import-views-button',
+                            text     : 'Import',
+                            ui       : 'secondary'
+                        }]
+                    }, {
+                        ntype    : 'container',
+                        cls      : ['devindex-views-json-panel'],
+                        hidden   : true,
+                        layout   : {ntype: 'vbox', align: 'stretch'},
+                        reference: 'views-json-panel',
+                        items    : [{
+                            module         : TextArea,
+                            cls            : ['devindex-views-json-field'],
+                            hideLabel      : true,
+                            placeholderText: 'Paste saved views JSON...',
+                            reference      : 'views-json-field',
+                            rows           : 4
+                        }, {
+                            ntype : 'container',
+                            cls   : ['devindex-views-json-buttons'],
+                            layout: {ntype: 'hbox', align: 'center'},
+                            items : [{
+                                module   : Button,
+                                cls      : ['devindex-views-json-apply'],
+                                flex     : 1,
+                                handler  : 'onImportViewsClick',
+                                reference: 'apply-import-views-button',
+                                text     : 'Import JSON',
+                                ui       : 'primary'
+                            }, {
+                                module   : Button,
+                                ariaLabel: 'Close JSON panel',
+                                cls      : ['devindex-views-json-close'],
+                                flex     : 'none',
+                                handler  : 'onToggleImportViewsClick',
+                                iconCls  : 'fa-solid fa-xmark',
+                                reference: 'close-json-panel-button',
+                                ui       : 'ghost'
+                            }]
+                        }]
+                    }, {
+                        ntype    : 'component',
+                        cls      : ['devindex-saved-views-status'],
+                        hidden   : true,
+                        reference: 'saved-views-status',
+                        vdom     : {'aria-live': 'polite', role: 'status'}
+                    }]
                 }]
             }, {
                 module   : Profile,

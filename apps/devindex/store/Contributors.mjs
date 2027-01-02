@@ -1,4 +1,5 @@
 import ContributorModel from '../model/Contributor.mjs';
+import Filter           from '../../../node_modules/neo.mjs/src/collection/Filter.mjs';
 import Store            from '../../../node_modules/neo.mjs/src/data/Store.mjs';
 import StreamConnection from '../../../node_modules/neo.mjs/src/data/connection/Stream.mjs';
 import StreamParser     from '../../../node_modules/neo.mjs/src/data/parser/Stream.mjs';
@@ -152,8 +153,8 @@ class Contributors extends Store {
         );
 
         // Create a string representation of the current structural filter state
-        const currentStructuralState = activeStructuralFilters
-            .map(f => `${f.property}:${f.value}`)
+        let currentStructuralState = activeStructuralFilters
+            .map(f => `${f.property}:${f.value instanceof Set ? [...f.value].sort().join('|') : f.value}`)
             .sort()
             .join(',');
 
@@ -318,6 +319,37 @@ class Contributors extends Store {
     }
 
     /**
+     * @summary Matches a raw contributor object or hydrated Record against an active watchlist login set.
+     * @param {Object}                       data       Filter callback payload.
+     * @param {Object}                       data.item  Raw contributor POJO or hydrated `Contributor` record.
+     * @param {Set<String>|String[]|null}    data.value Normalized lowercase login collection when Watchlist Only is active.
+     * @returns {Boolean} True when the item should be excluded.
+     * @static
+     */
+    static filterByWatchlist({item, value}) {
+        if (!value) {
+            return true
+        }
+
+        let rawLogin = item?.isRecord ? item.login : (item?.l ?? item?.login),
+            login    = typeof rawLogin === 'string' ? rawLogin.trim().toLowerCase() : '';
+
+        if (!login) {
+            return true
+        }
+
+        if (value instanceof Set) {
+            return !value.has(login)
+        }
+
+        if (Array.isArray(value)) {
+            return !value.includes(login)
+        }
+
+        return true
+    }
+
+    /**
      * @summary Resolves case-insensitive GitHub login keys via a lazily populated incremental index
      * (`lowerLogin -> canonicalLogin`) before falling back to `Store#getCanonicalKey`.
      * @param {*}                    value         Key as received by `get()` or `getRow()`.
@@ -357,6 +389,82 @@ class Contributors extends Store {
         }
 
         return super.getCanonicalKey(value, model, keyProperty)
+    }
+
+    /**
+     * @summary Lazily activates, updates, or removes the `watchlist` filter so inactive sessions avoid per-row
+     * filter scanning overhead across 50k contributors.
+     * @param {Set<String>|String[]|null} logins               Normalized lowercase logins when active, or `null` to disable.
+     * @param {Object}                    [options={}]         Update options.
+     * @param {Boolean}                   [options.silent=false] True to update filters without immediately refiltering.
+     */
+    setWatchlistFilter(logins, options={}) {
+        let me       = this,
+            silent   = Boolean(options.silent),
+            existing = me.getFilter('watchlist');
+
+        if (logins === null || logins === undefined) {
+            if (!existing) {
+                return
+            }
+
+            if (silent) {
+                me._filters = me._filters.filter(filter => filter !== existing);
+                existing.un('change', me.onFilterChange, me);
+                existing.destroy()
+            } else {
+                me.filters = me.filters.filter(filter => filter.property !== 'watchlist')
+            }
+
+            return
+        }
+
+        let loginSet = logins instanceof Set ? new Set(logins) : new Set(logins);
+
+        if (existing) {
+            if (silent) {
+                existing.suspendEvents = true;
+
+                try {
+                    existing.set({
+                        disabled: false,
+                        value   : loginSet
+                    })
+                } finally {
+                    existing.suspendEvents = false
+                }
+            } else {
+                existing.isUpdating = true;
+
+                try {
+                    existing.set({
+                        disabled: false,
+                        value   : loginSet
+                    })
+                } finally {
+                    existing.isUpdating = false
+                }
+            }
+
+            return
+        }
+
+        let filterConfig = {
+            disabled: false,
+            filterBy: data => Contributors.filterByWatchlist(data),
+            property: 'watchlist',
+            value   : loginSet
+        };
+
+        if (silent) {
+            let created = Neo.create(Filter, filterConfig);
+
+            created.on('change', me.onFilterChange, me);
+            created.listenerApplied = true;
+            me._filters.push(created)
+        } else {
+            me.filters = [...me.filters, filterConfig]
+        }
     }
 
     /**

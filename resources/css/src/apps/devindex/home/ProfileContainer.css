@@ -1,5 +1,8 @@
 .devindex-profile-container {
-    max-width: 100%;
+    box-sizing: border-box;
+    max-width : 100%;
+    min-width : 0;
+    width     : 100%;
 
     .profile-actions {
         margin-bottom: var(--neo-space-2, 8px);
@@ -44,7 +47,9 @@
     }
 
     .profile-details-wrapper {
-        flex: none;
+        flex     : none;
+        max-width: 100%;
+        min-width: 0;
     }
 
     .profile-header {
@@ -112,9 +117,42 @@
         }
     }
 
+    .profile-unknown-notice {
+        background-color: var(--neo-color-background-surface-raised);
+        border          : 1px solid var(--neo-color-border-default);
+        border-radius   : 6px;
+        color           : var(--neo-color-text-default);
+        font-size       : 0.85em;
+        gap             : var(--neo-space-2, 8px);
+        line-height     : 1.4;
+        margin-bottom   : var(--neo-space-2, 8px);
+        padding         : var(--neo-space-2, 8px) var(--neo-space-3, 12px);
+
+        .profile-unknown-notice-header,
+        .profile-unknown-notice-link-wrapper {
+            background-color: transparent;
+            gap             : var(--neo-space-1, 4px);
+        }
+
+        .profile-unknown-notice-text,
+        .profile-unknown-notice-link {
+            margin     : 0;
+            white-space: normal;
+            word-break : break-word;
+        }
+
+        .profile-unknown-notice-link {
+            color          : var(--neo-color-text-accent);
+            font-weight    : 600;
+            text-decoration: underline;
+        }
+    }
+
     .profile-cta-actions {
         gap          : 0.5em;
-        margin-bottom: 1em;
+        margin-bottom: var(--neo-space-1, 4px);
+        max-width    : 100%;
+        min-width    : 0;
 
         .profile-sponsor-cta {
             align-items     : center;
@@ -157,10 +195,12 @@
         }
 
         .profile-watchlist-button,
-        .profile-compare-button {
+        .profile-compare-button,
+        .profile-copy-link-button {
             --neo-button-margin: 0;
 
             box-sizing: border-box;
+            margin    : 0;
             width     : 100%;
         }
 
@@ -169,6 +209,21 @@
             border-color    : var(--neo-color-border-accent);
             color           : var(--neo-color-text-accent);
         }
+    }
+
+    .profile-copy-status {
+        box-sizing   : border-box;
+        color        : var(--neo-color-text-subtle);
+        font-size    : 0.85em;
+        line-height  : 1.3;
+        margin-bottom: var(--neo-space-2, 8px);
+        max-width    : 100%;
+        min-height   : 1.1em;
+        overflow-wrap: anywhere;
+        text-align   : center;
+        white-space  : normal;
+        width        : 100%;
+        word-break   : break-word;
     }
 
     .profile-bio {

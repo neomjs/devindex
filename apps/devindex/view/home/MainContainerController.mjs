@@ -1,7 +1,8 @@
-import Button        from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import Controller    from '../../../../node_modules/neo.mjs/src/controller/Component.mjs';
-import GridContainer from './GridContainer.mjs';
-import SavedViews    from '../../store/SavedViews.mjs';
+import Button           from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import Controller       from '../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import GridContainer    from './GridContainer.mjs';
+import PermalinkService from './PermalinkService.mjs';
+import SavedViews       from '../../store/SavedViews.mjs';
 
 const
     controlSyncBindings = [
@@ -13,7 +14,8 @@ const
     disabledOnlyFilters = new Set(['hasSponsors']),
     ecosystemFilters    = new Set(['organization', 'topRepo']),
     filterProperties    = ['bio', 'commitRatio', 'countryCode', 'hasSponsors', 'isHireable', 'login', 'name', 'organization', 'topRepo', 'watchlist'],
-    scalarFilterFields  = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name'];
+    scalarFilterFields  = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name'],
+    verticalNavKeys     = new Set([' ', 'ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp']);
 
 /**
  * @summary Orchestrates home-view search filters, contribution data modes, saved filter presets,
@@ -42,10 +44,20 @@ class MainContainerController extends Controller {
      */
     applyingPreset = false
     /**
+     * @member {Boolean} awaitingViewHeight=false
+     * @protected
+     */
+    awaitingViewHeight = false
+    /**
      * @member {Neo.data.Store|null} boundContributorsStore=null
      * @protected
      */
     boundContributorsStore = null
+    /**
+     * @member {Number} copyViewFeedbackToken=0
+     * @protected
+     */
+    copyViewFeedbackToken = 0
     /**
      * @member {Object|null} fieldFilterSequences=null
      * @protected
@@ -58,6 +70,11 @@ class MainContainerController extends Controller {
     filterSequence = 0
     /** @member {Boolean} firstFiltering=true */
     firstFiltering = true
+    /**
+     * @member {{login: String, record: Object|null, scroll: Boolean}|null} pendingPermalinkUser=null
+     * @protected
+     */
+    pendingPermalinkUser = null
     /**
      * @member {Number} presetSequence=0
      * @protected
@@ -75,6 +92,32 @@ class MainContainerController extends Controller {
      * @protected
      */
     syncingCountryField = false
+    /**
+     * @member {Function[]|null} viewConfigDisposers=null
+     * @protected
+     */
+    viewConfigDisposers = null
+
+    /**
+     * @summary Applies a parsed Home permalink via {@link #applyPreset} and arms single-scroll profile resolution.
+     * @param {Object} parsed Parsed permalink state from {@link PermalinkService.parse}.
+     */
+    applyPermalink(parsed) {
+        let me      = this,
+            grid    = me.getReference('grid'),
+            profile = me.getReference('profile-container');
+        me.applyPreset(parsed);
+        me.syncActivePresetState();
+        if (parsed?.user) {
+            me.pendingPermalinkUser = {login: parsed.user, record: null, scroll: true};
+            me.tryResolvePermalinkUser({settled: me.isStoreSettled(grid?.store)})
+        } else {
+            me.pendingPermalinkUser = me.selectedRecord = null;
+            grid?.view?.rowSelectionModel?.deselectAllRows();
+            profile?.hideUnknownUserNotice();
+            profile?.updateRecord(null)
+        }
+    }
 
     /**
      * @summary Atomically applies a saved preset while invalidating any earlier pending async filter writes or URL reads.
@@ -97,6 +140,7 @@ class MainContainerController extends Controller {
         try {
             me.filterSequence         = seq;
             me.presetSequence         = seq;
+            me.cancelPendingPermalinkScroll();
             me.fieldFilterSequences ||= {};
             filterProperties.forEach(prop => { me.fieldFilterSequences[prop] = seq });
             (me.component?.getStateProvider || (!me.component && me.setState)) && me.setState('dataMode', dataMode);
@@ -136,7 +180,8 @@ class MainContainerController extends Controller {
     }
 
     /**
-     * @summary Subscribes to `contributors` store sort and filter events so active preset state stays synchronized.
+     * @summary Subscribes to `contributors` store load, sort, and filter events so active presets and
+     * deep-linked profile lookups stay synchronized.
      * @param {Neo.data.Store|null} store Contributors store instance to observe.
      * @protected
      */
@@ -145,15 +190,28 @@ class MainContainerController extends Controller {
         if (me.boundContributorsStore === store) return;
         me.boundContributorsStore?.un?.({
             filter: me.onStoreViewStateChange,
+            load  : me.onContributorsStoreLoad,
             scope : me,
             sort  : me.onStoreViewStateChange
         });
         me.boundContributorsStore = store || null;
         store?.on?.({
             filter: me.onStoreViewStateChange,
+            load  : me.onContributorsStoreLoad,
             scope : me,
             sort  : me.onStoreViewStateChange
         })
+    }
+
+    /**
+     * @summary Ends any pending deep-link auto-scroll wish while keeping profile lookup intact.
+     * @protected
+     */
+    cancelPendingPermalinkScroll() {
+        let pending = this.pendingPermalinkUser;
+        if (!pending) return;
+        pending.scroll = false;
+        pending.record && (this.pendingPermalinkUser = null)
     }
 
     /**
@@ -203,13 +261,15 @@ class MainContainerController extends Controller {
     }
 
     /**
-     * @summary Detaches contributors and saved-views store listeners before destruction.
+     * @summary Detaches contributors, saved-views, and grid-view observers before destruction.
      * @param {...*} args Destroy arguments forwarded to `super.destroy`.
      */
     destroy(...args) {
         let me = this;
-        me.bindContributorsStore?.(null);
-        me.getSavedViewsStore?.()?.un?.({
+        me.bindContributorsStore(null);
+        me.viewConfigDisposers?.forEach(dispose => dispose());
+        me.viewConfigDisposers = null;
+        me.getSavedViewsStore()?.un?.({
             hydrated       : me.onSavedViewsHydrated,
             mutate         : me.onSavedViewsMutate,
             recordChange   : me.onSavedViewsMutate,
@@ -240,6 +300,25 @@ class MainContainerController extends Controller {
     getSavedViewsStore() {
         let component = this.component;
         return component?.getStateProvider ? (component.getStateProvider()?.getStore?.('savedViews') || null) : null
+    }
+
+    /**
+     * @summary Resolves the enclosing `ViewportController`, if mounted inside a viewport.
+     * @returns {DevIndex.view.ViewportController|null}
+     * @protected
+     */
+    getViewportController() {
+        return this.component?.up?.('viewport')?.getController?.() || null
+    }
+
+    /**
+     * @summary Reports whether the `Contributors` store has finished loading/streaming its dataset.
+     * @param {Neo.data.Store|null} store Target store instance.
+     * @returns {Boolean}
+     * @protected
+     */
+    isStoreSettled(store) {
+        return Boolean(store && !store.isLoading && !store.isStreaming && (store.isLoaded || (store.allItems?.count ?? store.count ?? 0) > 0))
     }
 
     /**
@@ -278,15 +357,29 @@ class MainContainerController extends Controller {
     }
 
     /**
-     * @summary Wires grid selection, controls tab listeners, saved-view subscriptions, and guarded URL country hydration.
+     * @summary Wires grid selection, vertical-scroll/interaction observers, controls tab listeners, saved-view
+     * subscriptions, and initial permalink or guarded URL country hydration.
      */
     onComponentConstructed() {
-        let me         = this,
-            grid       = me.getReference('grid'),
-            store      = me.getContributorsStore?.() || grid?.store,
-            activeCode = store?.getFilter('countryCode')?.value,
-            savedViews = me.getSavedViewsStore?.();
-        grid?.view?.on('select', me.onGridSelect, me);
+        let me           = this,
+            grid         = me.getReference('grid'),
+            store        = me.getContributorsStore?.() || grid?.store,
+            activeCode   = store?.getFilter('countryCode')?.value,
+            savedViews   = me.getSavedViewsStore?.(),
+            viewportCtrl = me.getViewportController?.(),
+            pendingLink  = viewportCtrl?.consumePendingHomePermalink?.(),
+            view         = grid?.view;
+
+        view?.on('select', me.onGridSelect, me);
+        if (view?.getConfig?.('scrollTop')) {
+            me.viewConfigDisposers = [
+                me.observeConfig(view, 'availableHeight', me.onContributorsStoreLoad.bind(me)),
+                me.observeConfig(view, 'mounted',         me.onContributorsStoreLoad.bind(me)),
+                me.observeConfig(view, 'scrollTop',       me.onGridViewScrollTopChange.bind(me))
+            ]
+        }
+        view?.addDomListeners?.({keydown: me.onGridUserInteract, mousedown: me.onGridUserInteract, scope: me, touchstart: me.onGridUserInteract});
+        grid?.verticalScrollbar?.addDomListeners?.({mousedown: me.onGridUserInteract, scope: me, touchstart: me.onGridUserInteract});
         me.bindContributorsStore?.(store);
         me.getReference('controls-tab-container')?.on('activeIndexChange', me.onControlsTabChange, me);
         if (savedViews) {
@@ -297,9 +390,11 @@ class MainContainerController extends Controller {
                 scope          : me,
                 watchlistChange: me.syncActiveWatchlistFilter
             });
-            me.syncSavedPresetsList?.()
+            me.syncSavedPresetsList()
         }
+        if (pendingLink) { me.applyPermalink(pendingLink); return }
         if (activeCode) { me.syncCountryField(activeCode); return }
+        if (viewportCtrl || !Neo.Main?.getByPath) return;
         let startupGeneration = me.filterSequence || 0;
         Neo.Main.getByPath({path: 'location.search', windowId: me.windowId}).then(data => {
             if (me.isDestroyed || (me.filterSequence || 0) !== startupGeneration) return;
@@ -314,6 +409,18 @@ class MainContainerController extends Controller {
     }
 
     /**
+     * @summary Advances pending `?user=<login>` resolution on store loads and grid layout readiness.
+     * @param {Object} [data] Store `load` event payload.
+     * @protected
+     */
+    onContributorsStoreLoad(data) {
+        let me    = this,
+            store = me.getReference('grid')?.store;
+        if (data?.isSort || !me.pendingPermalinkUser) return;
+        me.tryResolvePermalinkUser({settled: data?.isLoading ? false : me.isStoreSettled(store)})
+    }
+
+    /**
      * @summary Populates the Profile tab with the latest selected contributor record when activated.
      * @param {Object} data Tab activeIndex change payload.
      */
@@ -323,14 +430,40 @@ class MainContainerController extends Controller {
     }
 
     /**
+     * @summary Copies the canonical shareable URL for the live view snapshot with `"Copied!"` feedback.
+     * @returns {Promise<Boolean>}
+     */
+    onCopyViewLinkClick() {
+        let me     = this,
+            button = me.getReference('copy-view-link-button'),
+            status = me.getReference('controls-copy-status');
+
+        return PermalinkService.copyWithFeedback({
+            button,
+            failText   : 'Could not copy view link.',
+            onReset    : () => {
+                button?.set({iconCls: 'fa-solid fa-link', text: 'Copy View Link'});
+                status && (status.text = '')
+            },
+            owner      : me,
+            status,
+            successText: 'Copied! View link copied to clipboard.',
+            tokenKey   : 'copyViewFeedbackToken',
+            url        : PermalinkService.buildShareUrl({state: me.captureCurrentViewState(), windowId: me.windowId}),
+            windowId   : me.windowId
+        })
+    }
+
+    /**
      * @summary Updates the shared `dataMode` state so both the grid and status toolbar stay in sync.
      * @param {Object} data Radio change payload containing the newly selected mode.
      */
     onDataModeChange(data) {
         let me = this;
         if (me.syncingControls || !data.value) return;
+        me.cancelPendingPermalinkScroll();
         me.setState('dataMode', data.component.dataMode);
-        me.syncActivePresetState?.()
+        me.syncActivePresetState()
     }
 
     /**
@@ -397,8 +530,28 @@ class MainContainerController extends Controller {
             record       = data.record,
             profile      = me.getReference('profile-container'),
             tabContainer = me.getReference('controls-tab-container');
-        me.selectedRecord = record;
+        me.pendingPermalinkUser = null;
+        me.selectedRecord       = record;
         record && profile && (tabContainer?.activeIndex === 1 || profile.isPoppedOut) && profile.updateRecord(record)
+    }
+
+    /**
+     * @summary Ends pending deep-link auto-scroll on click, touch, or vertical key navigation (ignoring horizontal keys).
+     * @param {Object} data DOM event payload.
+     * @protected
+     */
+    onGridUserInteract(data) {
+        this.pendingPermalinkUser?.scroll && (data?.type !== 'keydown' || verticalNavKeys.has(data.key)) && this.cancelPendingPermalinkScroll()
+    }
+
+    /**
+     * @summary Cancels pending deep-link scroll when the user scrolls vertically; sideways scroll never alters `scrollTop`.
+     * @param {Number} value    Updated logical vertical scroll offset.
+     * @param {Number} oldValue Previous logical vertical scroll offset.
+     * @protected
+     */
+    onGridViewScrollTopChange(value, oldValue) {
+        oldValue !== undefined && value > 0 && value !== oldValue && this.pendingPermalinkUser?.scroll && this.cancelPendingPermalinkScroll()
     }
 
     /**
@@ -512,7 +665,10 @@ class MainContainerController extends Controller {
      * @protected
      */
     onStoreViewStateChange() {
-        !this.applyingPreset && this.syncActivePresetState()
+        if (!this.applyingPreset) {
+            this.cancelPendingPermalinkScroll();
+            this.syncActivePresetState()
+        }
     }
 
     /**
@@ -528,6 +684,13 @@ class MainContainerController extends Controller {
         panel.hidden = nextHidden;
         me.setSavedViewsStatus('');
         !nextHidden && field?.focus?.()
+    }
+
+    /**
+     * @summary Clears pending deep-link lookup state after the user dismisses the unknown-developer notice.
+     */
+    onUnknownUserNoticeDismissed() {
+        this.pendingPermalinkUser = null
     }
 
     /**
@@ -680,6 +843,76 @@ class MainContainerController extends Controller {
     }
 
     /**
+     * @summary Resolves a deep-linked contributor profile once present, executing a single scroll once the grid's
+     * committed DOM height can reach the row, or showing the neutral unknown notice once the stream settles.
+     * @param {Object}  [options={}]            Resolution options.
+     * @param {Boolean} [options.settled=false] True once `Contributors` streaming/loading has finished.
+     * @returns {Boolean} True when lookup or scroll resolution completed.
+     */
+    tryResolvePermalinkUser({settled=false}={}) {
+        let me      = this,
+            pending = me.pendingPermalinkUser;
+        if (!pending?.login) return false;
+        let grid          = me.getReference('grid'),
+            store         = grid?.store,
+            view          = grid?.view,
+            profile       = me.getReference('profile-container'),
+            tabContainer  = me.getReference('controls-tab-container'),
+            viewportCtrl  = me.getViewportController(),
+            visibleRecord = pending.record ? (store?.indexOf(pending.record) >= 0 ? pending.record : null) : (store?.get(pending.login) || null),
+            record        = pending.record || visibleRecord || store?.allItems?.get(pending.login) || null;
+        if (!record) {
+            if (!settled) return false;
+            let requestedLogin = pending.login;
+            me.pendingPermalinkUser = me.selectedRecord = null;
+            view?.rowSelectionModel?.deselectAllRows();
+            tabContainer && (tabContainer.activeIndex = 1);
+            profile?.updateRecord(null);
+            profile?.showUnknownUserNotice(requestedLogin);
+            viewportCtrl?.setControlsExpanded(true);
+            return true
+        }
+        if (!pending.record) {
+            pending.record = me.selectedRecord = record;
+            let recordId = visibleRecord && view ? view.getRecordId(visibleRecord) : null;
+            recordId != null && view.rowSelectionModel?.selectRow(recordId);
+            tabContainer && (tabContainer.activeIndex = 1);
+            profile?.updateRecord(record);
+            viewportCtrl?.setControlsExpanded(true)
+        }
+        if (!pending.scroll || !visibleRecord || !view || !store) { me.pendingPermalinkUser = null; return true }
+        let activeSorter = store.sorters?.[0],
+            isStreaming  = Boolean(store.isLoading || store.isStreaming),
+            defaultOrder = !activeSorter || (activeSorter.property === 'totalContributions' && String(activeSorter.direction || 'DESC').toUpperCase() === 'DESC');
+        if (isStreaming && !defaultOrder) return false;
+        let index = store.indexOf(visibleRecord);
+        if (index < 0) { me.pendingPermalinkUser = null; return true }
+        if (!view.mounted || !(view.availableHeight > 0)) return false;
+        let rowHeight       = grid.rowHeight || 50,
+            availableHeight = view.availableHeight,
+            extent          = typeof view.getScrollExtent === 'function' ? view.getScrollExtent() : (store.count + 1) * rowHeight,
+            centeredTop     = Math.max(0, index * rowHeight - Math.floor(Math.max(0, availableHeight - rowHeight) / 2)),
+            targetTop       = Math.min(centeredTop, Math.floor(Math.max(0, extent - availableHeight))),
+            bodyVnode       = view.body?.vnode,
+            committedHeight = bodyVnode ? (parseFloat(bodyVnode.style?.height) || 0) : extent;
+        if (!view.paged && targetTop > Math.floor(Math.max(0, committedHeight - availableHeight))) {
+            if (!me.awaitingViewHeight && typeof view.promiseUpdate === 'function') {
+                me.awaitingViewHeight = true;
+                view.promiseUpdate().then(() => {
+                    me.awaitingViewHeight = false;
+                    !me.isDestroyed && me.tryResolvePermalinkUser({settled: me.isStoreSettled(me.getReference('grid')?.store)})
+                }).catch(() => { me.awaitingViewHeight = false })
+            }
+            return false
+        }
+        let recordId = view.getRecordId(visibleRecord);
+        me.pendingPermalinkUser = null;
+        recordId != null && view.rowSelectionModel?.selectRow(recordId);
+        view.scrollToOffset?.(targetTop);
+        return true
+    }
+
+    /**
      * @summary Shared sequence-guarded runner for interactive filter changes, discarding stale post-await writes.
      * @param {Object} data            Filter execution payload.
      * @param {Object} data.controller Controller or prototype-call stand-in instance.
@@ -694,6 +927,7 @@ class MainContainerController extends Controller {
         controller.filterSequence                 = seq;
         controller.fieldFilterSequences         ||= {};
         controller.fieldFilterSequences[property] = seq;
+        controller.cancelPendingPermalinkScroll?.();
         controller.activePresetId != null && (controller.activePresetId = null, controller.syncSavedPresetsList?.());
         if (controller.firstFiltering) {
             controller.firstFiltering = false;

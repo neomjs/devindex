@@ -401,7 +401,19 @@ class Contributors extends Store {
                 me.loginIndexCount = len
             }
 
-            let canonical = me.loginIndex.get(value.toLowerCase());
+            let lower     = value.toLowerCase(),
+                canonical = me.loginIndex.get(lower);
+
+            if (!canonical && me.loginIndex.size < len) {
+                for (let i = 0; i < len; i++) {
+                    let item  = sourceItems[i],
+                        login = item?.login ?? item?.l;
+
+                    login && me.loginIndex.set(String(login).toLowerCase(), login)
+                }
+
+                canonical = me.loginIndex.get(lower)
+            }
 
             if (canonical) {
                 return canonical

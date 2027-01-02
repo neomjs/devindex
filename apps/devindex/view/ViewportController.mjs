@@ -1,7 +1,8 @@
-import CompareService  from './compare/CompareService.mjs';
-import Controller      from '../../../node_modules/neo.mjs/src/controller/Component.mjs';
-import {getStartTheme} from '../../../node_modules/neo.mjs/src/util/Theme.mjs';
-import WindowManager   from '../../../node_modules/neo.mjs/src/manager/Window.mjs';
+import CompareService   from './compare/CompareService.mjs';
+import Controller       from '../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import {getStartTheme}  from '../../../node_modules/neo.mjs/src/util/Theme.mjs';
+import PermalinkService from './home/PermalinkService.mjs';
+import WindowManager    from '../../../node_modules/neo.mjs/src/manager/Window.mjs';
 
 /**
  * @summary Manages DevIndex viewport routing, head-to-head comparison selection state, persisted preferences, and theme transitions.
@@ -28,17 +29,35 @@ class ViewportController extends Controller {
             '/compare\\?{*query}': 'onCompareRoute',
             '/ecosystem'         : 'onEcosystemRoute',
             '/home'              : 'onHomeRoute',
+            '/home\\?{*query}'   : 'onHomeRoute',
+            'home'               : 'onHomeRoute',
+            'home\\?{*query}'    : 'onHomeRoute',
             '/learn'             : 'onLearnRoute',
             '/learn/{*itemId}'   : 'onLearnRoute'
         }
     }
 
+    /**
+     * @member {String|null} appliedBootHomeRoute=null
+     * @protected
+     */
+    appliedBootHomeRoute = null
+    /**
+     * @member {Number} controlsToggleSeq=0
+     * @protected
+     */
+    controlsToggleSeq = 0
     /** @member {Object|null} ecosystemReturnTarget=null */
     ecosystemReturnTarget = null
     /** @member {Function|null} pendingFocusCancel=null */
     pendingFocusCancel = null
     /** @member {String|null} pendingHomeFocusPillRef=null */
     pendingHomeFocusPillRef = null
+    /**
+     * @member {Object|null} pendingHomePermalink=null
+     * @protected
+     */
+    pendingHomePermalink = null
     /** @member {String|null} returnTriggerId=null */
     returnTriggerId = null
 
@@ -69,6 +88,16 @@ class ViewportController extends Controller {
 
         me.pendingFocusCancel?.();
         me.pendingFocusCancel = me.ecosystemReturnTarget = me.pendingHomeFocusPillRef = me.returnTriggerId = null
+    }
+
+    /**
+     * @summary Returns and clears any pending Home permalink queued before `home/MainContainer` mounted.
+     * @returns {Object|null}
+     */
+    consumePendingHomePermalink() {
+        let pending = this.pendingHomePermalink;
+        this.pendingHomePermalink = null;
+        return pending
     }
 
     /**
@@ -211,6 +240,15 @@ class ViewportController extends Controller {
     }
 
     /**
+     * @summary Resolves the Home view controller once the lazy `home/MainContainer` card has instantiated.
+     * @returns {DevIndex.view.home.MainContainerController|null}
+     * @protected
+     */
+    getHomeController() {
+        return this.getReference('main-content')?.items?.[this.getCardIndex('home-view', 0)]?.controller || null
+    }
+
+    /**
      * @summary Resolves the shared `DevIndex.store.SavedViews` instance from the Viewport state provider.
      * @returns {DevIndex.store.SavedViews|null} Shared saved-views store or null when unavailable.
      * @protected
@@ -316,21 +354,29 @@ class ViewportController extends Controller {
             me.setTheme(startTheme, false)
         }
 
-        if (rawHash) {
-            if (/^#?\/compare\b/i.test(rawHash) && rawHash.includes('compare=')) {
-                let hashLogins = CompareService.parseCompareParam(rawHash);
+        if (rawHash && /^#?\/compare\b/i.test(rawHash) && rawHash.includes('compare=')) {
+            let hashLogins = CompareService.parseCompareParam(rawHash);
 
-                if (hashLogins.length > 0) {
-                    me.setState('compareLogins', hashLogins)
-                }
-            }
-        } else {
-            let searchLogins = CompareService.parseCompareParam(ViewportController.getBootSearch(config));
+            hashLogins.length > 0 && me.setState('compareLogins', hashLogins)
+        } else if (!rawHash || (PermalinkService.isHomeHash(rawHash) && !rawHash.includes('?'))) {
+            let bootSearch   = ViewportController.getBootSearch(config),
+                searchLogins = !rawHash ? CompareService.parseCompareParam(bootSearch) : [];
 
             if (searchLogins.length > 0) {
                 me.setState('compareLogins', searchLogins);
                 me.defaultHash = CompareService.formatCompareRoute(searchLogins);
-                me.syncCompareRoute?.(searchLogins, true)
+                me.syncCompareRoute(searchLogins, true)
+            } else {
+                let bootHome = PermalinkService.parse(bootSearch);
+
+                if (PermalinkService.hasActiveState(bootHome)) {
+                    let route = PermalinkService.formatHomeRoute(bootHome);
+
+                    me.pendingHomePermalink = bootHome;
+                    me.appliedBootHomeRoute = route;
+                    !rawHash && (me.defaultHash = route);
+                    Neo.Main?.setRoute?.({replace: true, value: route, windowId: me.windowId})
+                }
             }
         }
 
@@ -361,22 +407,11 @@ class ViewportController extends Controller {
     }
 
     /**
+     * @summary Toggles the Home Search & Settings drawer when the header toggle button is clicked.
      * @param {Object} data Button click event payload.
      */
     async onControlsToggleButtonClick(data) {
-        let me          = this,
-            button      = data.component,
-            controls    = me.getReference('controls'),
-            gridWrapper = me.getReference('grid-wrapper');
-
-        button.expanded = !button.expanded;
-        button.changeVdomRootKey('aria-expanded', String(Boolean(button.expanded)));
-
-        controls.toggleCls('neo-expanded');
-
-        await me.timeout(button.expanded ? 250 : 0);
-
-        gridWrapper.toggleCls('neo-extend-margin-right');
+        await this.setControlsExpanded(!data.component.expanded)
     }
 
     /** @summary Clears row return on pointer click or records keyboard trigger id for `restoreFrom`. */
@@ -417,33 +452,41 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @summary Activates the Home leaderboard card and focuses the active filter pill on keyboard filter jump.
+     * @summary Activates the Home leaderboard card, focuses keyboard filter pills, and applies incoming permalink queries.
      * @param {Object} params   Route parameters.
      * @param {Object} value    Active hash route value.
      * @param {Object} oldValue Previous hash route value.
      */
     onHomeRoute(params, value, oldValue) {
         let me             = this,
+            hashString     = value?.hashString || '',
+            hasQuery       = hashString.includes('?'),
+            fromHomeQuery  = Boolean(oldValue?.hashString && PermalinkService.isHomeHash(oldValue.hashString) && oldValue.hashString.includes('?')),
             mainContent    = me.getReference('main-content'),
+            toggleBtn      = me.getReference('controls-toggle-button'),
+            homeController = me.getHomeController(),
             pendingPillRef = me.pendingHomeFocusPillRef,
-            restoreFrom    = null;
+            restoreFrom    = pendingPillRef ? me.suppressCardDepartureFocus(mainContent) : null;
 
         me.pendingFocusCancel?.();
-        me.pendingFocusCancel      = null;
-        me.pendingHomeFocusPillRef = null;
-        me.returnTriggerId         = null;
-
-        if (pendingPillRef) {
-            restoreFrom = me.suppressCardDepartureFocus(mainContent)
-        }
-
+        me.pendingFocusCancel = me.pendingHomeFocusPillRef = me.returnTriggerId = null;
         me.ensureContributorsLoaded();
-        me.getReference('controls-toggle-button').disabled = false;
-        mainContent.layout.activeIndex = me.getCardIndex('home-view', 0);
+        toggleBtn && (toggleBtn.disabled = false);
+        mainContent?.layout && (mainContent.layout.activeIndex = me.getCardIndex('home-view', 0));
         me.syncHeaderActiveButton('home-button');
+        pendingPillRef && me.focusHomeFilterPill(pendingPillRef, restoreFrom);
 
-        if (pendingPillRef) {
-            me.focusHomeFilterPill(pendingPillRef, restoreFrom)
+        if (hasQuery) {
+            if (me.appliedBootHomeRoute === hashString) {
+                me.appliedBootHomeRoute = null;
+                if (homeController && !me.pendingHomePermalink) return
+            }
+            let parsed = PermalinkService.parse(hashString);
+            homeController ? (me.pendingHomePermalink = null, homeController.applyPermalink(parsed)) : (me.pendingHomePermalink = parsed)
+        } else if (me.pendingHomePermalink) {
+            homeController && homeController.applyPermalink(me.consumePendingHomePermalink())
+        } else if (fromHomeQuery && homeController) {
+            homeController.applyPermalink(PermalinkService.parse(''))
         }
     }
 
@@ -584,6 +627,27 @@ class ViewportController extends Controller {
         }
 
         return next
+    }
+
+    /**
+     * @summary Expands or collapses the Home drawer while keeping ARIA state and grid margin synchronized across rapid toggles.
+     * @param {Boolean} expanded True to expand the drawer, false to collapse it.
+     * @returns {Promise<void>}
+     */
+    async setControlsExpanded(expanded) {
+        let me          = this,
+            button      = me.getReference('controls-toggle-button'),
+            controls    = me.getReference('controls'),
+            gridWrapper = me.getReference('grid-wrapper'),
+            next        = Boolean(expanded);
+        if (!controls || (Boolean(button?.expanded) === next && Boolean(controls.cls?.includes('neo-expanded')) === next)) return;
+        let seq = ++me.controlsToggleSeq;
+        button && (button.expanded = next, button.changeVdomRootKey('aria-expanded', String(next)));
+        controls.toggleCls('neo-expanded', next);
+        await me.timeout(next ? 250 : 0);
+        if (!me.isDestroyed && me.controlsToggleSeq === seq && gridWrapper && !gridWrapper.isDestroyed && Boolean(controls.cls?.includes('neo-expanded')) === next && (!button || Boolean(button.expanded) === next)) {
+            gridWrapper.toggleCls('neo-extend-margin-right', next)
+        }
     }
 
     /**

@@ -223,6 +223,28 @@
         }
     }
 
+    .controls-copy-view-button {
+        --neo-button-margin: 0;
+
+        box-sizing: border-box;
+        margin    : 1em 0 0 0;
+    }
+
+    .controls-copy-status {
+        box-sizing   : border-box;
+        color        : var(--neo-color-text-subtle);
+        font-size    : 0.85em;
+        line-height  : 1.3;
+        margin-top   : var(--neo-space-1, 4px);
+        max-width    : 100%;
+        min-height   : 1.1em;
+        overflow-wrap: anywhere;
+        text-align   : center;
+        white-space  : normal;
+        width        : 200px;
+        word-break   : break-word;
+    }
+
     &.neo-expanded {
         right: 0;
 

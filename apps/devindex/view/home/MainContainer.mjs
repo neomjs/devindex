@@ -1,4 +1,5 @@
 import ActiveFilterToolbar        from './ActiveFilterToolbar.mjs';
+import CompareTray                from '../compare/CompareTray.mjs';
 import Container                  from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import Controller                 from './MainContainerController.mjs';
 import ControlsContainer          from './ControlsContainer.mjs';
@@ -59,6 +60,10 @@ class MainContainer extends Container {
                 },
                 flex     : 1,
                 reference: 'grid'
+            }, {
+                module   : CompareTray,
+                flex     : 'none',
+                reference: 'compare-tray'
             }, {
                 module   : StatusToolbar,
                 bind     : {

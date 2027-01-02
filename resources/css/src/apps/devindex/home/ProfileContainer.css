@@ -89,6 +89,12 @@
         }
     }
 
+    .profile-compare-button {
+        box-sizing   : border-box;
+        margin-bottom: 1em;
+        width        : 100%;
+    }
+
     .profile-bio {
         flex         : none;
         font-style   : italic;

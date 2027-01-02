@@ -24,6 +24,11 @@ class ViewportStateProvider extends StateProvider {
              */
             animateGridVisuals: true,
             /**
+             * Ordered GitHub logins currently selected for head-to-head career comparison (max 5).
+             * @member {String[]} data.compareLogins=[]
+             */
+            compareLogins: [],
+            /**
              * @member {Boolean} data.slowHeaderVisuals=false
              */
             slowHeaderVisuals: false,

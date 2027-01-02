@@ -32,6 +32,7 @@
         "lint-public-docs"                     : "node ./buildScripts/lintPublicDocs.mjs",
         "server-start"                         : "node ./node_modules/neo.mjs/buildScripts/util/fileServer.mjs --open",
         "test-e2e"                            : "playwright test -c test/playwright/playwright.config.e2e.mjs",
+        "test-offline"                        : "playwright test -c test/playwright/playwright.config.offline.mjs",
         "test-unit"                            : "playwright test -c test/playwright/playwright.config.unit.mjs",
         "watch-themes"                         : "node ./node_modules/neo.mjs/buildScripts/helpers/watchThemes.mjs"
     },

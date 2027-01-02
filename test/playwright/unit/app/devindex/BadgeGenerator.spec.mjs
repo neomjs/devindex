@@ -34,29 +34,41 @@ function expectWellFormedSvg(svg) {
     expect(svg.endsWith('</svg>')).toBe(true);
     expect(svg).not.toMatch(/NaN|Infinity|undefined/);
 
-    // Strip all tags and verify no unescaped `<` or raw `&` (not followed by a valid XML entity) remains in text nodes
-    const textOnly = svg.replace(/<[^>]+>/g, '');
-    expect(textOnly).not.toContain('<');
-    expect(textOnly).not.toMatch(/&(?!(?:amp|lt|gt|quot|#39|#\d+|#x[0-9a-fA-F]+);)/);
+    // Scan tags and text segments in a single pass: verifies balanced XML elements,
+    // no stray `<` inside tags, and no unescaped `&` in text nodes.
+    const stack = [];
+    let   index = 0;
 
-    // Track open/close element stack across all non-self-closing tags
-    const tagRegex = /<\/?([a-zA-Z][\w:-]*)(?:\s[^<>]*?)?(\/?)>/g,
-          stack    = [];
+    while (index < svg.length) {
+        const lt = svg.indexOf('<', index);
 
-    let match;
-
-    while ((match = tagRegex.exec(svg)) !== null) {
-        const [full, tagName, selfClosing] = match;
-
-        if (selfClosing === '/') {
-            continue
+        if (lt === -1) {
+            expect(svg.slice(index)).not.toMatch(/&(?!(?:amp|lt|gt|quot|#39|#\d+|#x[0-9a-fA-F]+);)/);
+            break
         }
 
-        if (full.startsWith('</')) {
-            expect(stack.pop(), `closing tag </${tagName}> matches open tag`).toBe(tagName)
-        } else {
-            stack.push(tagName)
+        expect(svg.slice(index, lt)).not.toMatch(/&(?!(?:amp|lt|gt|quot|#39|#\d+|#x[0-9a-fA-F]+);)/);
+
+        const gt = svg.indexOf('>', lt + 1);
+        expect(gt, 'every < tag is closed with >').toBeGreaterThan(lt);
+
+        const inner = svg.slice(lt + 1, gt);
+        expect(inner, 'no nested unescaped < inside tag').not.toContain('<');
+
+        const tagMatch = /^(\/?)([a-zA-Z][\w:-]*)(?:[\s\S]*?)(\/?)$/.exec(inner);
+        expect(tagMatch, `valid XML tag <${inner.slice(0, 32)}>`).not.toBeNull();
+
+        const [, closingSlash, tagName, selfClosingSlash] = tagMatch;
+
+        if (!selfClosingSlash) {
+            if (closingSlash) {
+                expect(stack.pop(), `closing tag </${tagName}> matches open tag`).toBe(tagName)
+            } else {
+                stack.push(tagName)
+            }
         }
+
+        index = gt + 1
     }
 
     expect(stack, 'all XML elements are balanced').toEqual([])

@@ -197,8 +197,8 @@ function trackErrors(page, errors) {
 }
 
 /**
- * @summary Routes only the index data request at Playwright's data boundary, so the shell stays independent of
- * `#278`'s IndexedDB hydration: the synthetic two-row source is supplied without the server cache and without the
+ * @summary Routes only the index data request at Playwright's data boundary, so the shell stays independent of the
+ * worker's IndexedDB hydration: the synthetic two-row source is supplied without the server cache and without the
  * shell `CacheStorage` ever holding index data.
  * @param {import('@playwright/test').BrowserContext} context
  */

@@ -67,6 +67,14 @@ class StatusToolbar extends Toolbar {
             text     : 'Stop',
             ui       : 'secondary'
         }, {
+            ntype    : 'label',
+            cls      : ['devindex-offline-data-label'],
+            flex     : 'none',
+            reference: 'offline-data-label',
+            role     : 'status',
+            text     : '',
+            vdom     : {'aria-live': 'polite'}
+        }, {
             ntype : 'container',
             cls   : ['devindex-stats-container'],
             layout: {ntype: 'hbox', align: 'center'},
@@ -84,6 +92,10 @@ class StatusToolbar extends Toolbar {
             }]
         }]
     }
+    /**
+     * @member {Intl.DateTimeFormat} dateFormatter=new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'long', timeZone: 'UTC'})
+     */
+    dateFormatter = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'long', timeZone: 'UTC'})
     /**
      * @member {Intl.NumberFormat} numberFormatter=new Intl.NumberFormat()
      */
@@ -112,11 +124,45 @@ class StatusToolbar extends Toolbar {
     }
 
     /**
-     * @summary Hydrates counts and streaming visibility from an already-bound store once child items exist.
+     * @summary Syncs the offline-list date notice when this toolbar attaches to a window.
+     * @param {Number|String|null} value    Current window id.
+     * @param {Number|String|null} oldValue Previous window id.
+     * @protected
+     */
+    afterSetWindowId(value, oldValue) {
+        super.afterSetWindowId(value, oldValue);
+        value && this.isConstructed && this.syncOfflineDataNotice()
+    }
+
+    /**
+     * @summary Detaches the worker config listener before destruction.
+     * @param {...*} args Destroy arguments forwarded to superclass.
+     */
+    destroy(...args) {
+        Neo.currentWorker?.un?.('neoConfigChange', this.onNeoConfigChange, this);
+        super.destroy(...args)
+    }
+
+    /**
+     * @summary Hydrates counts, streaming visibility, and any offline-list date notice once child items exist.
      */
     onConstructed() {
         super.onConstructed();
-        this.store && this.syncFromStore()
+
+        let me = this;
+
+        Neo.currentWorker?.on?.('neoConfigChange', me.onNeoConfigChange, me);
+        me.store && me.syncFromStore();
+        me.syncOfflineDataNotice()
+    }
+
+    /**
+     * @summary Syncs the offline-list notice when the service worker updates offline state for this window.
+     * @param {Object} config Changed `Neo.config` keys.
+     * @protected
+     */
+    onNeoConfigChange(config) {
+        config?.offlineDataWindows && this.syncOfflineDataNotice()
     }
 
     /**
@@ -206,6 +252,24 @@ class StatusToolbar extends Toolbar {
         } else if (isStreaming) {
             me.updateLabels();
             me.setStreamingControlsHidden(false)
+        }
+    }
+
+    /**
+     * @summary Updates the offline-list date label from this window's offline state in `Neo.config`.
+     * @protected
+     */
+    syncOfflineDataNotice() {
+        let me    = this,
+            label = me.getReference('offline-data-label'),
+            state = me.windowId && Neo.config.offlineDataWindows?.[me.windowId];
+
+        if (label) {
+            let parsed = state?.date ? Date.parse(state.date) : NaN;
+
+            label.text = state?.offline
+                ? (Number.isNaN(parsed) ? 'Offline, cached list' : `Offline, list of ${me.dateFormatter.format(new Date(parsed))}`)
+                : ''
         }
     }
 

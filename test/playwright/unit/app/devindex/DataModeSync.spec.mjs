@@ -274,4 +274,55 @@ test.describe('DevIndex dataMode sync (StatusToolbar + Sparkline usePulse bindin
             store.destroy()
         }
     });
+
+    test('StatusToolbar renders the offline list date strictly for the flagged window and clears when online', () => {
+        const
+            previousConfig = Neo.config.offlineDataWindows,
+            previousWorker = Neo.currentWorker,
+            listeners      = [];
+
+        try {
+            Neo.currentWorker = {
+                ...previousWorker,
+                insertThemeFiles() {},
+                on(event, fn, scope) {
+                    listeners.push({event, fn, scope})
+                },
+                un(event, fn, scope) {
+                    const idx = listeners.findIndex(item => item.event === event && item.fn === fn && item.scope === scope);
+
+                    idx >= 0 && listeners.splice(idx, 1)
+                }
+            };
+            Neo.config.offlineDataWindows = {
+                'win-1': {date: 'Fri, 01 Jan 2027 06:00:00 GMT', offline: true}
+            };
+
+            const
+                toolbarA = Neo.create(StatusToolbar, {appName, windowId: 'win-1'}),
+                toolbarB = Neo.create(StatusToolbar, {appName, windowId: 'win-2'}),
+                labelA   = toolbarA.getReference('offline-data-label'),
+                labelB   = toolbarB.getReference('offline-data-label');
+
+            expect(labelA.vdom.role).toBe('status');
+            expect(labelA.vdom['aria-live']).toBe('polite');
+            expect(labelA.text).toBe('Offline, list of 1 January');
+            expect(labelB.text).toBe('');
+
+            Neo.config.offlineDataWindows['win-2'] = {date: null, offline: true};
+            listeners.forEach(({fn, scope}) => fn.call(scope, {offlineDataWindows: Neo.config.offlineDataWindows}));
+            expect(labelB.text).toBe('Offline, cached list');
+
+            Neo.config.offlineDataWindows['win-1'] = null;
+            listeners.forEach(({fn, scope}) => fn.call(scope, {offlineDataWindows: Neo.config.offlineDataWindows}));
+            expect(labelA.text).toBe('');
+
+            toolbarA.destroy();
+            toolbarB.destroy();
+            expect(listeners).toHaveLength(0)
+        } finally {
+            Neo.currentWorker             = previousWorker;
+            Neo.config.offlineDataWindows = previousConfig
+        }
+    });
 });

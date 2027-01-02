@@ -12,7 +12,11 @@ import ServiceBase from './node_modules/neo.mjs/src/worker/ServiceBase.mjs';
  * - production build and root image requests answer from that same cache, so a shell never mixes files of two builds;
  * - the mount document and production `neo-config.json` refresh online with the cached complete build as the offline
  *   fallback, so an online visit discovers a new build while a failed install never overwrites the active build;
- * - index data under `/resources/data/` is always network-only and never stored in any cache;
+ * - `users.jsonl` under the mount is network-first, clones `200 OK` responses into a dedicated `dataCacheName`
+ *   (separate from the build-keyed shell cache) unless the stored ETag matches, falls back to the stored list when
+ *   offline, on non-OK status, or after `dataNetworkTimeout` without headers, and notifies window clients with the
+ *   stored list's date;
+ * - other `/resources/data/*` files (such as `manifest.json` or `threshold.json`) stay network-only;
  * - `cachePaths` and `networkFirstPaths` stay empty, so no unmatched request is dynamically cached under the mount;
  * - `install` precaches the assembler's shell manifest and activates only after every file succeeded.
  *
@@ -28,6 +32,19 @@ class ServiceWorker extends ServiceBase {
          * @protected
          */
         className: 'Neo.ServiceWorker',
+        /**
+         * @summary Scope-qualified CacheStorage name for the last complete `users.jsonl` snapshot, kept separate from
+         * the build-keyed shell cache so shell upgrades and failed installs never delete cached index data.
+         * @member {String} dataCacheName_='devindex-data-v1'
+         * @reactive
+         */
+        dataCacheName_: 'devindex-data-v1',
+        /**
+         * @summary Milliseconds to wait for `users.jsonl` response headers before aborting and answering from the
+         * stored list when a cached copy is available.
+         * @member {Number} dataNetworkTimeout=8000
+         */
+        dataNetworkTimeout: 8000,
         /**
          * @summary The shell manifest the assembler writes at the project mount, beside this worker.
          * @member {String} shellManifestPath='devindex-shell.json'
@@ -54,8 +71,8 @@ class ServiceWorker extends ServiceBase {
     cachePaths = []
     /**
      * @summary Disabled: `ServiceBase#onFetch` treats its network-first list as network-first with a cache fallback
-     * and stores every `200 OK` in this cache. Index data must stay out of shell `CacheStorage` entirely, so
-     * {@link #onFetch} answers `/resources/data/` network-only before any `ServiceBase` route runs.
+     * and stores every `200 OK` in the shell cache. {@link #onFetch} routes `users.jsonl` to `dataCacheName` and
+     * keeps every other `/resources/data/*` request network-only before any `ServiceBase` route runs.
      * @member {String[]} networkFirstPaths=[]
      */
     networkFirstPaths = []
@@ -64,6 +81,19 @@ class ServiceWorker extends ServiceBase {
      * @protected
      */
     workerId = 'service'
+
+    /**
+     * @summary Qualifies `dataCacheName` with this registration's scope path so sibling mounts on the same origin
+     * keep isolated data caches and shell {@link #cleanUpCaches} never deletes cached index data.
+     * @param {String} value
+     * @returns {String}
+     * @protected
+     */
+    beforeGetDataCacheName(value) {
+        let {scope} = globalThis.registration || {};
+
+        return `${value}:${scope ? new URL(scope).pathname : ''}`
+    }
 
     /**
      * @summary The mount URL this registration's scope covers, with its trailing slash.
@@ -150,6 +180,24 @@ class ServiceWorker extends ServiceBase {
     }
 
     /**
+     * @summary Whether a request is a same-mount GET for `users.jsonl`, handled by the dedicated data cache.
+     * @param {Request} request
+     * @returns {Boolean}
+     */
+    isUsersDataRequest(request) {
+        if (request.method !== 'GET') {
+            return false
+        }
+
+        let mount = this.getMountUrl(),
+            url   = new URL(request.url);
+
+        return url.origin === mount.origin
+            && url.pathname.startsWith(mount.pathname)
+            && url.pathname.endsWith('/resources/data/users.jsonl')
+    }
+
+    /**
      * @summary Whether a request is for a shell asset this build precached: the production build files or the root
      * images its theme CSS references. Index data never matches, so it is never served from the shell cache.
      * @param {Request} request
@@ -188,6 +236,11 @@ class ServiceWorker extends ServiceBase {
 
         if (this.isConfigRequest(request)) {
             event.respondWith(this.respondShellConfig(request));
+            return
+        }
+
+        if (this.isUsersDataRequest(request)) {
+            event.respondWith(this.respondUsersData(event));
             return
         }
 
@@ -267,6 +320,124 @@ class ServiceWorker extends ServiceBase {
         } catch {}
 
         return fetch(request)
+    }
+
+    /**
+     * @summary Tells controlled window clients whether `users.jsonl` came from the offline cache and its date.
+     * @param {Response|null} cached Cached response served offline, or `null` when live network answered.
+     * @returns {Promise<void>}
+     * @protected
+     */
+    async notifyUsersDataOffline(cached) {
+        let date    = cached ? (cached.headers.get('last-modified') || cached.headers.get('date') || null) : null,
+            offline = Boolean(cached);
+
+        for (const client of await globalThis.clients?.matchAll?.({type: 'window'}) || []) {
+            client.postMessage({action: 'devindexOfflineData', date, destination: 'main', offline})
+        }
+    }
+
+    /**
+     * @summary Network-first `users.jsonl` handler: streams live, clones `200` into `dataCacheName` unless the stored
+     * ETag matches, cancels the clone if the page stops reading, and falls back on error or after `dataNetworkTimeout`.
+     * @param {FetchEvent} event
+     * @returns {Promise<Response>}
+     */
+    async respondUsersData(event) {
+        let me         = this,
+            {request}  = event,
+            url        = new URL(request.url),
+            cacheKey   = `${url.origin}${url.pathname}`,
+            controller = new AbortController(),
+            signal     = request.signal && AbortSignal.any
+                ? AbortSignal.any([request.signal, controller.signal])
+                : controller.signal,
+            cache, cached, error, response, timer;
+
+        try {
+            cache  = await caches.open(me.dataCacheName);
+            cached = await cache.match(cacheKey)
+        } catch {}
+
+        try {
+            let netFetch = fetch(request, {signal});
+
+            netFetch.catch(() => {});
+
+            response = await Promise.race([
+                netFetch,
+                ...(cached ? [new Promise((_, reject) => {
+                    timer = setTimeout(() => {
+                        controller.abort();
+                        reject(new Error('Users data network timeout'))
+                    }, me.dataNetworkTimeout)
+                })] : [])
+            ])
+        } catch (err) {
+            error = err
+        } finally {
+            clearTimeout(timer)
+        }
+
+        if (response?.ok) {
+            let etag = response.headers.get('etag');
+
+            if (cache && response.status === 200 && (!etag || cached?.headers.get('etag') !== etag)) {
+                let clone = response.clone();
+
+                event.waitUntil?.(cache.put(cacheKey, clone).catch(() => clone.body?.cancel?.().catch(() => {})));
+                response = me.streamUsersResponse(response, controller)
+            }
+
+            event.waitUntil?.(me.notifyUsersDataOffline(null));
+            return response
+        }
+
+        if (cached && !request.signal?.aborted) {
+            event.waitUntil?.(me.notifyUsersDataOffline(cached));
+            return cached
+        }
+
+        if (error) {
+            throw error
+        }
+
+        return response
+    }
+
+    /**
+     * @summary Streams a live `users.jsonl` response so closing the tab or aborting the read cancels the upstream
+     * fetch and stops the background cache clone from downloading the remainder.
+     * @param {Response}        response   Live network response.
+     * @param {AbortController} controller Fetch controller to abort if the page cancels its stream.
+     * @returns {Response}
+     * @protected
+     */
+    streamUsersResponse(response, controller) {
+        if (!response.body) {
+            return response
+        }
+
+        let headers = new Headers(response.headers),
+            reader  = response.body.getReader(),
+            body    = new ReadableStream({
+                async pull(streamController) {
+                    let {done, value} = await reader.read();
+
+                    done ? streamController.close() : streamController.enqueue(value)
+                },
+                cancel(reason) {
+                    controller.abort();
+                    reader.cancel(reason).catch(() => {})
+                }
+            });
+
+        if (headers.has('content-encoding')) {
+            headers.delete('content-encoding');
+            headers.delete('content-length')
+        }
+
+        return new Response(body, {headers, status: response.status, statusText: response.statusText})
     }
 
     /**

@@ -12,6 +12,10 @@
         }
     }
 
+    .devindex-offline-data-label:empty {
+        display: none;
+    }
+
     .devindex-stats-container {
         background-color: transparent !important;
         color           : inherit;

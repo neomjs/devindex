@@ -6,11 +6,13 @@ import SavedViews    from '../../store/SavedViews.mjs';
 const
     controlSyncBindings = [
         ['login-field', 'login', false], ['name-field', 'name', false], ['bio-field', 'bio', false],
-        ['hireable-checkbox', 'isHireable', true], ['hide-automation-checkbox', 'commitRatio', true], ['watchlist-only-checkbox', 'watchlistOnly', true]
+        ['hireable-checkbox', 'isHireable', true], ['hide-automation-checkbox', 'commitRatio', true],
+        ['watchlist-only-checkbox', 'watchlistOnly', true], ['sponsors-checkbox', 'hasSponsors', true]
     ],
     dataModeRadioRefs   = {commits: 'data-mode-commits', private: 'data-mode-private', public: 'data-mode-public', total: 'data-mode-total'},
+    disabledOnlyFilters = new Set(['hasSponsors']),
     ecosystemFilters    = new Set(['organization', 'topRepo']),
-    filterProperties    = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name', 'organization', 'topRepo', 'watchlist'],
+    filterProperties    = ['bio', 'commitRatio', 'countryCode', 'hasSponsors', 'isHireable', 'login', 'name', 'organization', 'topRepo', 'watchlist'],
     scalarFilterFields  = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name'];
 
 /**
@@ -107,7 +109,13 @@ class MainContainerController extends Controller {
                     if (!filter) continue;
                     filter.suspendEvents = true;
                     touched.push(filter);
-                    ecosystemFilters.has(prop) ? filter.set({disabled: !filters[prop], value: filters[prop]}) : (filter.value = filters[prop])
+                    if (disabledOnlyFilters.has(prop)) {
+                        filter.disabled = !filters[prop]
+                    } else if (ecosystemFilters.has(prop)) {
+                        filter.set({disabled: !filters[prop], value: filters[prop]})
+                    } else {
+                        filter.value = filters[prop]
+                    }
                 }
                 store.setWatchlistFilter?.(filters.watchlistOnly ? new Set(savedViews?.watchlist || []) : null, {silent: true});
                 touched.forEach(filter => { filter.suspendEvents = false });
@@ -173,10 +181,12 @@ class MainContainerController extends Controller {
             store        = grid?.store,
             stateMode    = me.component?.getStateProvider ? me.getState('dataMode') : (me.component ? null : me.getState?.('dataMode')),
             activeSorter = store?.sorters?.[0],
-            orgFilter    = store?.getFilter?.('organization'),
-            repoFilter   = store?.getFilter?.('topRepo'),
-            watchFilter  = store?.getFilter?.('watchlist'),
-            rawFilters   = {
+            orgFilter      = store?.getFilter?.('organization'),
+            repoFilter     = store?.getFilter?.('topRepo'),
+            sponsorsFilter = store?.getFilter?.('hasSponsors'),
+            watchFilter    = store?.getFilter?.('watchlist'),
+            rawFilters     = {
+                hasSponsors  : Boolean(sponsorsFilter && !sponsorsFilter.disabled),
                 organization : orgFilter  && !orgFilter.disabled  ? (orgFilter.value  || null) : null,
                 topRepo      : repoFilter && !repoFilter.disabled ? (repoFilter.value || null) : null,
                 watchlistOnly: Boolean(watchFilter && !watchFilter.disabled)
@@ -489,6 +499,15 @@ class MainContainerController extends Controller {
     }
 
     /**
+     * @summary Toggles the `hasSponsors` filter through the shared sequence-guarded runner.
+     * @param {Object} data CheckBox change payload.
+     * @returns {Promise<void>}
+     */
+    async onSponsorsChange(data) {
+        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'hasSponsors', value: Boolean(data.value)})
+    }
+
+    /**
      * @summary Reconciles the highlighted preset whenever the contributors store sort or filter state changes.
      * @protected
      */
@@ -665,7 +684,7 @@ class MainContainerController extends Controller {
      * @param {Object} data            Filter execution payload.
      * @param {Object} data.controller Controller or prototype-call stand-in instance.
      * @param {String} data.property   Store filter property name.
-     * @param {*}      data.value      Filter value to apply (`Boolean` when `property === 'watchlist'`).
+     * @param {*}      data.value      Filter value to apply (`Boolean` for `'watchlist'` and disabled-only filters).
      * @returns {Promise<void>}
      * @static
      */
@@ -682,9 +701,13 @@ class MainContainerController extends Controller {
             await controller.timeout(5)
         }
         if (controller.isDestroyed || (controller.presetSequence || 0) > seq || controller.fieldFilterSequences?.[property] !== seq) return;
-        property === 'watchlist'
-            ? grid.store.setWatchlistFilter?.(value ? new Set(controller.getSavedViewsStore?.()?.watchlist || []) : null)
-            : (grid.store.getFilter(property).value = value);
+        if (property === 'watchlist') {
+            grid.store.setWatchlistFilter?.(value ? new Set(controller.getSavedViewsStore?.()?.watchlist || []) : null)
+        } else if (disabledOnlyFilters.has(property)) {
+            grid.store.getFilter(property).disabled = !value
+        } else {
+            grid.store.getFilter(property).value = value
+        }
         grid.isLoading = false
     }
 

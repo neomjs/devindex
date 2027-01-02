@@ -30,6 +30,7 @@ class ControlsContainer extends Container {
         cls: ['devindex-controls-container'],
         /**
          * @member {Object[]} items
+         * @reactive
          */
         items: [{
             module        : TabContainer,
@@ -182,6 +183,16 @@ class ControlsContainer extends Container {
                     name      : 'watchlistOnly',
                     reference : 'watchlist-only-checkbox',
                     valueLabel: 'Watchlist Only',
+                    width     : 200
+                }, {
+                    module    : CheckBox,
+                    checked   : false,
+                    cls       : ['devindex-sponsors-filter'],
+                    hideLabel : true,
+                    listeners : {change: 'onSponsorsChange'},
+                    name      : 'hasSponsors',
+                    reference : 'sponsors-checkbox',
+                    valueLabel: 'Sponsorable Only',
                     width     : 200
                 }, {
                     ntype : 'container',

@@ -17,6 +17,7 @@ class Contributors extends Store {
         className: 'DevIndex.store.Contributors',
         /**
          * @member {Neo.data.Model} model=ContributorModel
+         * @reactive
          */
         model: ContributorModel,
         /**
@@ -33,11 +34,13 @@ class Contributors extends Store {
         autoInitRecords: false,
         /**
          * @member {Object[]} filters
+         * @reactive
          */
         filters: [
             {property: 'bio',          operator: 'like', value: null},
             {property: 'commitRatio',  operator: '<=',   value: null},
             {property: 'countryCode',  operator: '===',  value: null},
+            {disabled: true, fields: [], filterBy: data => Contributors.filterByHasSponsors(data), property: 'hasSponsors'},
             {property: 'isHireable',   operator: '===',  value: null},
             {property: 'login',        operator: 'like', value: null},
             {property: 'name',         operator: 'like', value: null},
@@ -46,6 +49,7 @@ class Contributors extends Store {
         ],
         /**
          * @member {Object} pipeline
+         * @reactive
          */
         pipeline: {
             connection: {
@@ -59,6 +63,7 @@ class Contributors extends Store {
         },
         /**
          * @member {Object[]} sorters
+         * @reactive
          */
         sorters: [
             {property: 'totalContributions', direction: 'DESC'}
@@ -149,12 +154,13 @@ class Contributors extends Store {
 
         const searchProperties = ['login', 'name', 'bio'];
         const activeStructuralFilters = me.filters.filter(f =>
-            !f.disabled && f.value !== null && f.value !== '' && !searchProperties.includes(f.property)
+            f.effective && !searchProperties.includes(f.property) &&
+            (f.property === 'hasSponsors' || (f.value !== null && f.value !== ''))
         );
 
         // Create a string representation of the current structural filter state
         let currentStructuralState = activeStructuralFilters
-            .map(f => `${f.property}:${f.value instanceof Set ? [...f.value].sort().join('|') : f.value}`)
+            .map(f => `${f.property}:${f.value instanceof Set ? [...f.value].sort().join('|') : (f.value ?? 'active')}`)
             .sort()
             .join(',');
 
@@ -292,6 +298,20 @@ class Contributors extends Store {
         }
 
         return true
+    }
+
+    /**
+     * @summary Matches a raw contributor object or hydrated Record with GitHub Sponsors enabled (`hasSponsors != null`,
+     * including maintainers with `0` current sponsors). Switched solely by `filter.disabled`.
+     * @param {Object} data      Filter callback payload.
+     * @param {Object} data.item Raw contributor POJO or hydrated `Contributor` record.
+     * @returns {Boolean} True when the item should be excluded.
+     * @static
+     */
+    static filterByHasSponsors({item}) {
+        let sponsors = item?.isRecord ? item.hasSponsors : (item?.s ?? item?.hasSponsors);
+
+        return sponsors == null
     }
 
     /**

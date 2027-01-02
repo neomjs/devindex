@@ -1,0 +1,21 @@
+:where(.neo-theme-neo-light) {
+    .devindex-profile-container {
+        --devindex-sponsor-cta-bg          : #fdf2f8;
+        --devindex-sponsor-cta-bg-hover    : #fce7f3;
+        --devindex-sponsor-cta-border      : #d63384;
+        --devindex-sponsor-cta-border-hover: #b01e63;
+        --devindex-sponsor-cta-color       : #9e1a58;
+        --devindex-sponsor-cta-icon-color  : #c92a76;
+    }
+}
+
+:where(.neo-theme-neo-dark) {
+    .devindex-profile-container {
+        --devindex-sponsor-cta-bg          : rgba(234, 74, 170, 0.14);
+        --devindex-sponsor-cta-bg-hover    : rgba(234, 74, 170, 0.24);
+        --devindex-sponsor-cta-border      : #ea4aaa;
+        --devindex-sponsor-cta-border-hover: #ff6cc5;
+        --devindex-sponsor-cta-color       : #ffd6ec;
+        --devindex-sponsor-cta-icon-color  : #ff6cc5;
+    }
+}

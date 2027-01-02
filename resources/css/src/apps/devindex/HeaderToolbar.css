@@ -13,6 +13,10 @@
             margin-left: 10px;
         }
 
+        &.logo {
+            min-width: 60px;
+        }
+
         &.no-text {
             margin-left: 0;
             width      : 1.2em;
@@ -37,6 +41,67 @@
                 min-width          : 24px;
                 width              : 24px;
             }
+        }
+    }
+
+    @media (max-width: 640px) {
+        --neo-button-min-width     : 0;
+        --neo-button-padding       : 0 5px;
+        --neo-button-text-font-size: 12px;
+        --neo-toolbar-gap          : 2px;
+        --neo-toolbar-padding      : 4px 6px;
+
+        .neo-button.neo-button-ghost {
+            &:not(:first-child) {
+                margin-left: 0;
+            }
+
+            &.logo {
+                margin-left: 0;
+                min-width  : 30px;
+                padding    : 0;
+                width      : 30px;
+
+                .neo-button-glyph.neo-logo-blue {
+                    height    : 22px;
+                    margin    : 0;
+                    min-height: 22px;
+                    min-width : 22px;
+                    width     : 22px;
+                }
+
+                .neo-button-text {
+                    display: none;
+                }
+            }
+        }
+
+        .devindex-header-social-icons {
+            flex       : none;
+            gap        : 0;
+            margin-left: 2px;
+
+            .neo-button.neo-button-ghost {
+                margin-left: 0;
+                min-width  : 32px;
+                padding    : 0;
+                width      : 32px;
+
+                .neo-button-glyph {
+                    font-size: 18px;
+                    margin   : 0;
+                }
+            }
+        }
+    }
+
+    @media (max-width: 430px) {
+        --neo-button-padding : 0 4px;
+        --neo-toolbar-gap    : 1px;
+        --neo-toolbar-padding: 4px;
+
+        .devindex-header-social-icons {
+            margin-left: 0;
         }
     }
 

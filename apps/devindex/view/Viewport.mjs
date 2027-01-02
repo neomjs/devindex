@@ -47,8 +47,9 @@ class Viewport extends BaseViewport {
          * @member {Object[]} items
          */
         items: [{
-            module: Header,
-            flex  : 'none'
+            module   : Header,
+            flex     : 'none',
+            reference: 'header-toolbar'
         }, {
             ntype    : 'container',
             flex     : 1,
@@ -57,7 +58,8 @@ class Viewport extends BaseViewport {
             items    : [
                 {module: () => import('./home/MainContainer.mjs')},
                 {module: () => import('./learn/MainContainer.mjs')},
-                {module: () => import('./analytics/CountryAnalyticsContainer.mjs')}
+                {module: () => import('./analytics/CountryAnalyticsContainer.mjs')},
+                {module: () => import('./analytics/EcosystemExplorerContainer.mjs')}
             ]
         }],
         /**

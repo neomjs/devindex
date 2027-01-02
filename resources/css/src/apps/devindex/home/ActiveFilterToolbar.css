@@ -1,0 +1,36 @@
+.devindex-active-filter-toolbar.neo-toolbar {
+    background-color       : var(--neo-color-background-surface-raised);
+    border-bottom          : 1px solid var(--neo-color-border-default);
+    border-top-left-radius : 8px;
+    border-top-right-radius: 8px;
+    gap                    : var(--neo-space-2, 8px);
+    min-height             : 42px;
+    padding                : var(--neo-space-1, 4px) var(--neo-space-3, 12px);
+
+    .devindex-active-filter-label {
+        color      : var(--neo-color-text-muted);
+        font-size  : var(--neo-font-size-small, 0.875rem);
+        font-weight: var(--neo-font-weight-semibold, 600);
+        white-space: nowrap;
+    }
+
+    .devindex-filter-pill.neo-button {
+        background-color: var(--neo-color-background-accent-subtle);
+        border          : 1px solid var(--neo-color-border-accent);
+        border-radius   : 999px;
+        color           : var(--neo-color-text-accent);
+        font-size       : var(--neo-font-size-small, 0.875rem);
+        font-weight     : var(--neo-font-weight-semibold, 600);
+        min-height      : 28px;
+        padding         : 2px 12px;
+
+        &:hover {
+            background-color: var(--neo-color-background-selected);
+        }
+    }
+
+    .devindex-filter-explorer-link.neo-button {
+        font-size : var(--neo-font-size-small, 0.875rem);
+        min-height: 28px;
+    }
+}

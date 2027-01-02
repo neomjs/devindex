@@ -1,3 +1,4 @@
+import ActiveFilterToolbar        from './ActiveFilterToolbar.mjs';
 import Container                  from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
 import Controller                 from './MainContainerController.mjs';
 import ControlsContainer          from './ControlsContainer.mjs';
@@ -44,6 +45,13 @@ class MainContainer extends Container {
             layout   : {ntype: 'vbox', align: 'stretch'},
             reference: 'grid-wrapper',
             items    : [{
+                module   : ActiveFilterToolbar,
+                bind     : {
+                    store: 'stores.contributors'
+                },
+                flex     : 'none',
+                reference: 'active-filter-toolbar'
+            }, {
                 module   : GridContainer,
                 bind     : {
                     dataMode: data => data.dataMode,

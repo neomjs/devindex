@@ -1,7 +1,9 @@
 import StateProvider from '../../../../node_modules/neo.mjs/src/state/Provider.mjs';
 
 /**
- * @summary Home-view state provider holding contribution mode state while inheriting the shared `contributors` store from `ViewportStateProvider`.
+ * @summary Home-view state provider storing the active contribution metric mode while inheriting the shared
+ * `stores.contributors` instance from `DevIndex.view.ViewportStateProvider`.
+ *
  * @class DevIndex.view.home.MainContainerStateProvider
  * @extends Neo.state.Provider
  */

@@ -34,12 +34,14 @@ class Contributors extends Store {
          * @member {Object[]} filters
          */
         filters: [
-            {property: 'bio',         operator: 'like', value: null},
-            {property: 'commitRatio', operator: '<=',   value: null},
-            {property: 'countryCode', operator: '===',  value: null},
-            {property: 'isHireable',  operator: '===',  value: null},
-            {property: 'login',       operator: 'like', value: null},
-            {property: 'name',        operator: 'like', value: null}
+            {property: 'bio',          operator: 'like', value: null},
+            {property: 'commitRatio',  operator: '<=',   value: null},
+            {property: 'countryCode',  operator: '===',  value: null},
+            {property: 'isHireable',   operator: '===',  value: null},
+            {property: 'login',        operator: 'like', value: null},
+            {property: 'name',         operator: 'like', value: null},
+            {disabled: true, property: 'organization', value: null, filterBy: data => Contributors.filterByOrganization(data)},
+            {disabled: true, property: 'topRepo',      value: null, filterBy: data => Contributors.filterByTopRepo(data)}
         ],
         /**
          * @member {Object} pipeline
@@ -108,7 +110,7 @@ class Contributors extends Store {
 
         const searchProperties = ['login', 'name', 'bio'];
         const activeStructuralFilters = me.filters.filter(f =>
-            !f.disabled && f.value !== null && !searchProperties.includes(f.property)
+            !f.disabled && f.value !== null && f.value !== '' && !searchProperties.includes(f.property)
         );
 
         // Create a string representation of the current structural filter state
@@ -155,7 +157,7 @@ class Contributors extends Store {
 
                     for (j = 0; j < fLen; j++) {
                         filter = activeStructuralFilters[j];
-                        if (!item.isRecord && !Object.hasOwn(item, filter.property)) {
+                        if (!filter.filterBy && !item.isRecord && !Object.hasOwn(item, filter.property)) {
                             item[filter.property] = me.resolveField(item, filter.property)
                         }
                         if (filter.isFiltered(item)) {
@@ -211,6 +213,110 @@ class Contributors extends Store {
                 items     : me.items
             })
         }
+    }
+
+    /**
+     * @summary Matches a raw contributor object or hydrated Record against an organization login filter.
+     * @param {Object}      data       Filter callback payload.
+     * @param {Object}      data.item  Raw contributor POJO or hydrated `Contributor` record.
+     * @param {String|null} data.value Organization login to match (case-insensitive).
+     * @returns {Boolean} True when the item should be excluded.
+     * @static
+     */
+    static filterByOrganization({item, value}) {
+        if (!value) {
+            return false
+        }
+
+        let target = String(value).trim().toLowerCase();
+
+        if (!target) {
+            return false
+        }
+
+        let orgs = item.isRecord ? item.organizations : (Array.isArray(item.organizations) ? item.organizations : item.o);
+
+        if (!Array.isArray(orgs) || orgs.length === 0) {
+            return true
+        }
+
+        let i     = 0,
+            len   = orgs.length,
+            login;
+
+        for (; i < len; i++) {
+            login = Contributors.getOrganizationLogin(orgs[i]);
+
+            if (login && login.toLowerCase() === target) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    /**
+     * @summary Matches a raw contributor object or hydrated Record against a top-repository slug filter.
+     * @param {Object}      data       Filter callback payload.
+     * @param {Object}      data.item  Raw contributor POJO or hydrated `Contributor` record.
+     * @param {String|null} data.value Repository slug (`owner/name`) to match (case-insensitive).
+     * @returns {Boolean} True when the item should be excluded.
+     * @static
+     */
+    static filterByTopRepo({item, value}) {
+        if (!value) {
+            return false
+        }
+
+        let target = String(value).trim().toLowerCase();
+
+        if (!target) {
+            return false
+        }
+
+        let slug = Contributors.getTopRepoSlug(item);
+
+        return !(slug && slug.toLowerCase() === target)
+    }
+
+    /**
+     * @summary Extracts the organization login string from a raw tuple, hydrated object, or plain string entry.
+     * @param {Array|Object|String|null} entry Organization entry from `item.o` or `record.organizations`.
+     * @returns {String|null} Normalized login string or null when absent.
+     * @static
+     */
+    static getOrganizationLogin(entry) {
+        let login = null;
+
+        if (typeof entry === 'string') {
+            login = entry
+        } else if (Array.isArray(entry)) {
+            login = typeof entry[0] === 'string' ? entry[0] : null
+        } else if (entry && typeof entry === 'object' && typeof entry.login === 'string') {
+            login = entry.login
+        }
+
+        login = login?.trim() || null;
+        return login
+    }
+
+    /**
+     * @summary Extracts the top-repository `owner/name` slug from a raw contributor POJO or hydrated Record.
+     * @param {Object} item Raw contributor POJO or hydrated `Contributor` record.
+     * @returns {String|null} Normalized repository slug or null when absent.
+     * @static
+     */
+    static getTopRepoSlug(item) {
+        let topRepo = item?.isRecord ? item.topRepo : (item?.tr ?? item?.topRepo),
+            slug    = null;
+
+        if (Array.isArray(topRepo)) {
+            slug = typeof topRepo[0] === 'string' ? topRepo[0] : null
+        } else if (typeof topRepo === 'string') {
+            slug = topRepo
+        }
+
+        return slug?.trim() || null
     }
 }
 

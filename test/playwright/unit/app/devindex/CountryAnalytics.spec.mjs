@@ -355,8 +355,9 @@ test.describe('DevIndex Country & Region Analytics', () => {
         const mainContent  = Viewport.config.items.find(item => item.reference === 'main-content'),
               analyticsBtn = HeaderToolbar.config.items.find(item => item?.reference === 'analytics-button');
 
-        expect(mainContent.items).toHaveLength(3);
+        expect(mainContent.items).toHaveLength(4);
         expect(typeof mainContent.items[2].module).toBe('function');
+        expect(typeof mainContent.items[3].module).toBe('function');
         expect(ViewportController.config.routes['/analytics']).toBe('onAnalyticsRoute');
         expect(ViewportStateProvider.config.stores.contributors).toMatchObject({
             autoLoad: false,

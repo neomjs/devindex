@@ -1,0 +1,11 @@
+:where(.neo-theme-neo-light) {
+    .devindex-ecosystem-explorer {
+        --devindex-eco-badge-border: rgba(62, 99, 221, 0.25);
+    }
+}
+
+:where(.neo-theme-neo-dark) {
+    .devindex-ecosystem-explorer {
+        --devindex-eco-badge-border: rgba(116, 153, 251, 0.35);
+    }
+}

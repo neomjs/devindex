@@ -87,7 +87,19 @@ class MainContainerController extends Controller {
             path    : 'location.search',
             windowId: me.windowId
         }).then(data => {
-            if (me.isDestroyed || grid?.store?.getFilter('countryCode')?.value) {
+            if (me.isDestroyed) {
+                return
+            }
+
+            let store      = me.getReference('grid')?.store,
+                orgFilter  = store?.getFilter('organization'),
+                repoFilter = store?.getFilter('topRepo');
+
+            if (
+                store?.getFilter('countryCode')?.value ||
+                (orgFilter  && !orgFilter.disabled  && orgFilter.value) ||
+                (repoFilter && !repoFilter.disabled && repoFilter.value)
+            ) {
                 return
             }
 

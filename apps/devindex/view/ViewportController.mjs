@@ -23,6 +23,7 @@ class ViewportController extends Controller {
          */
         routes: {
             '/analytics'      : 'onAnalyticsRoute',
+            '/ecosystem'      : 'onEcosystemRoute',
             '/home'           : 'onHomeRoute',
             '/learn'          : 'onLearnRoute',
             '/learn/{*itemId}': 'onLearnRoute'
@@ -72,14 +73,17 @@ class ViewportController extends Controller {
 
     /**
      * @summary Activates the lazy-loaded Country & Region Analytics view and disables the home search drawer toggle.
-     * @param {Object} params
-     * @param {Object} value
-     * @param {Object} oldValue
+     * @param {Object} params   Route parameters.
+     * @param {Object} value    Active hash route value.
+     * @param {Object} oldValue Previous hash route value.
      */
     onAnalyticsRoute(params, value, oldValue) {
-        this.ensureContributorsLoaded();
-        this.getReference('controls-toggle-button').disabled = true;
-        this.getReference('main-content').layout.activeIndex = 2
+        let me = this;
+
+        me.ensureContributorsLoaded();
+        me.getReference('controls-toggle-button').disabled = true;
+        me.getReference('main-content').layout.activeIndex = 2;
+        me.syncHeaderActiveButton?.('analytics-button')
     }
 
     /**
@@ -102,24 +106,47 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @param {Object} params
-     * @param {Object} value
-     * @param {Object} oldValue
+     * @summary Activates the Ecosystem Explorer card and ensures the shared Contributors store is loaded.
+     * @param {Object} params   Route parameters.
+     * @param {Object} value    Active hash route value.
+     * @param {Object} oldValue Previous hash route value.
      */
-    onHomeRoute(params, value, oldValue) {
-        this.ensureContributorsLoaded();
-        this.getReference('controls-toggle-button').disabled = false;
-        this.getReference('main-content').layout.activeIndex = 0
+    onEcosystemRoute(params, value, oldValue) {
+        let me = this;
+
+        me.ensureContributorsLoaded();
+        me.getReference('controls-toggle-button').disabled = true;
+        me.getReference('main-content').layout.activeIndex = 3;
+        me.syncHeaderActiveButton?.('ecosystem-button')
     }
 
     /**
-     * @param {Object} params
-     * @param {Object} value
-     * @param {Object} oldValue
+     * @summary Activates the Home leaderboard card and ensures the shared Contributors store is loaded.
+     * @param {Object} params   Route parameters.
+     * @param {Object} value    Active hash route value.
+     * @param {Object} oldValue Previous hash route value.
+     */
+    onHomeRoute(params, value, oldValue) {
+        let me = this;
+
+        me.ensureContributorsLoaded();
+        me.getReference('controls-toggle-button').disabled = false;
+        me.getReference('main-content').layout.activeIndex = 0;
+        me.syncHeaderActiveButton?.('home-button')
+    }
+
+    /**
+     * @summary Activates the Learn documentation card.
+     * @param {Object} params   Route parameters.
+     * @param {Object} value    Active hash route value.
+     * @param {Object} oldValue Previous hash route value.
      */
     onLearnRoute(params, value, oldValue) {
-        this.getReference('controls-toggle-button').disabled = true;
-        this.getReference('main-content').layout.activeIndex = 1
+        let me = this;
+
+        me.getReference('controls-toggle-button').disabled = true;
+        me.getReference('main-content').layout.activeIndex = 1;
+        me.syncHeaderActiveButton?.('learn-button')
     }
 
     /**
@@ -191,6 +218,21 @@ class ViewportController extends Controller {
                 value   : theme,
                 windowId: me.windowId
             })
+        }
+    }
+
+    /**
+     * @summary Highlights the header navigation link corresponding to the active top-level route.
+     * @param {String} reference Reference name of the active header navigation button.
+     * @protected
+     */
+    syncHeaderActiveButton(reference) {
+        let me     = this,
+            header = me.getReference('header-toolbar'),
+            button = me.getReference(reference);
+
+        if (header) {
+            header.activeId = button?.id || null
         }
     }
 }

@@ -349,7 +349,7 @@ test.describe('DevIndex.view.ViewportController Home permalink routing & rapid t
             controller.onHomeRoute({}, {hashString: '/home'}, {hashString: '/analytics'});
             expect(applied).toHaveLength(1);
 
-            // Clicking DevIndex while already on plain /home preserves active Home state (RA-6)
+            // Clicking DevIndex while already on plain /home preserves active Home state
             controller.onHomeRoute({}, {hashString: '/home'}, {hashString: '/home'});
             expect(applied).toHaveLength(1);
 

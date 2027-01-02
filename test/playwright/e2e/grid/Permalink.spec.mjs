@@ -243,7 +243,7 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
             const finalScrollTop = await page.evaluate(() => document.querySelector('.devindex-grid-container .neo-grid-view')?.scrollTop || 0);
             expect(finalScrollTop, 'user vertical scroll is never yanked to deep rank').toBeLessThan(10000);
 
-            // 3. Narrow profile (RA-8): Copy Profile Link -> Copied! -> reset has 0px profile panel width jump
+            // 3. Narrow profile: Copy Profile Link -> Copied! -> reset keeps profile panel width unchanged
             await coldGoto(page, `/apps/devindex/#/home?user=${encodeURIComponent(dataset.narrowProfileLogin)}`);
             await waitForGridRows(page);
             await expect(page.locator('.devindex-profile-container .profile-login')).toHaveText(`@${dataset.narrowProfileLogin}`, {timeout: 15000});
@@ -434,13 +434,13 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
         try {
             const visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/});
 
-            // RA-3: Legacy ?country=de#/home preserves the search filter and canonicalizes to #/home?country=DE
+            // Legacy ?country=de#/home preserves the search filter and canonicalizes to #/home?country=DE
             await page.goto('/apps/devindex/?country=de#/home');
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.deCount)}`, {timeout: 30000});
             await expect(page).toHaveURL(/#\/home\?country=DE$/);
 
-            // RA-4: Full country names resolve; unknown countries drop cleanly instead of showing 0 rows
+            // Full country names resolve; unknown countries drop cleanly instead of showing 0 rows
             await coldGoto(page, '/apps/devindex/#/home?country=Germany');
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.deCount)}`, {timeout: 30000});
@@ -453,12 +453,12 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 30000});
 
-            // RA-5: Literal '#' in query value (?country=DE&bio=C#) preserves BOTH filters
+            // Literal '#' in query value (?country=DE&bio=C#) preserves both filters
             await coldGoto(page, '/apps/devindex/#/home?country=DE&bio=C#');
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.deCSharpCount)}`, {timeout: 30000});
 
-            // RA-6: Clicking "DevIndex" in the header while "Hireable Only" is active keeps the filtered view intact!
+            // Clicking "DevIndex" in the header while "Hireable Only" is active keeps the filtered view intact
             await coldGoto(page, '/apps/devindex/#/home');
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 30000});
@@ -498,7 +498,7 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
             await expect(page).toHaveURL(/#\/home\?hireable=1$/);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.hireableCount)}`, {timeout: 15000});
 
-            // RA-7: Rapid double-click on Search toggle within 50ms keeps drawer closed AND grid at full width
+            // Rapid double-click on Search toggle within 50ms keeps drawer closed and grid at full width
             await coldGoto(page, '/apps/devindex/#/home');
             await waitForGridRows(page);
 

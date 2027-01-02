@@ -1,6 +1,22 @@
-import Controller from '../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import Button        from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import Controller    from '../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import GridContainer from './GridContainer.mjs';
+import SavedViews    from '../../store/SavedViews.mjs';
+
+const
+    controlSyncBindings = [
+        ['login-field', 'login', false], ['name-field', 'name', false], ['bio-field', 'bio', false],
+        ['hireable-checkbox', 'isHireable', true], ['hide-automation-checkbox', 'commitRatio', true], ['watchlist-only-checkbox', 'watchlistOnly', true]
+    ],
+    dataModeRadioRefs   = {commits: 'data-mode-commits', private: 'data-mode-private', public: 'data-mode-public', total: 'data-mode-total'},
+    ecosystemFilters    = new Set(['organization', 'topRepo']),
+    filterProperties    = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name', 'organization', 'topRepo', 'watchlist'],
+    scalarFilterFields  = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name'];
 
 /**
+ * @summary Orchestrates home-view search filters, contribution data modes, saved filter presets,
+ * watchlist filtering, grid selection, and settings controls.
+ *
  * @class DevIndex.view.home.MainContainerController
  * @extends Neo.controller.Component
  */
@@ -14,46 +30,218 @@ class MainContainerController extends Controller {
     }
 
     /**
-     * @member {Boolean} firstFiltering=true
+     * @member {String|null} activePresetId=null
+     * @protected
      */
+    activePresetId = null
+    /**
+     * @member {Object|null} fieldFilterSequences=null
+     * @protected
+     */
+    fieldFilterSequences = null
+    /**
+     * @member {Number} filterSequence=0
+     * @protected
+     */
+    filterSequence = 0
+    /** @member {Boolean} firstFiltering=true */
     firstFiltering = true
     /**
-     * Guards programmatic `country-field` synchronization so updating or clearing the ComboBox never writes back over
-     * an externally applied `countryCode` filter (including non-ISO codes absent from the ComboBox store).
+     * @member {Number} presetSequence=0
+     * @protected
+     */
+    presetSequence = 0
+    /** @member {Object|null} selectedRecord=null */
+    selectedRecord = null
+    /**
+     * @member {Boolean} syncingControls=false
+     * @protected
+     */
+    syncingControls = false
+    /**
      * @member {Boolean} syncingCountryField=false
      * @protected
      */
     syncingCountryField = false
 
     /**
-     * @param {Object} data
+     * @summary Atomically applies a saved preset while invalidating any earlier pending async filter writes or URL reads.
+     * @param {Object|String} preset Preset object, `SavedView` record, or preset identifier.
+     * @returns {{dataMode: String, filters: Object, sortDirection: String, sortProperty: String}|null} Applied snapshot or null.
+     */
+    applyPreset(preset) {
+        let me         = this,
+            savedViews = me.getSavedViewsStore?.(),
+            target     = typeof preset === 'string' ? savedViews?.getPreset?.(preset) : preset;
+        if (!target) return null;
+        let seq                                = (me.filterSequence || 0) + 1,
+            grid                               = me.getReference?.('grid'),
+            store                              = grid?.store,
+            normalized                         = SavedViews.normalizePreset(target),
+            {dataMode, filters, sortDirection} = normalized,
+            sortProperty                       = GridContainer.mapSortPropertyForDataMode(normalized.sortProperty, dataMode);
+        me.filterSequence         = seq;
+        me.presetSequence         = seq;
+        me.fieldFilterSequences ||= {};
+        filterProperties.forEach(prop => { me.fieldFilterSequences[prop] = seq });
+        (me.component?.getStateProvider || (!me.component && me.setState)) && me.setState('dataMode', dataMode);
+        grid && grid.dataMode !== dataMode && (grid.dataMode = dataMode);
+        if (store) {
+            let touched = [];
+            for (const prop of filterProperties) {
+                if (prop === 'watchlist') continue;
+                let filter = store.getFilter?.(prop);
+                if (!filter) continue;
+                filter.suspendEvents = true;
+                touched.push(filter);
+                ecosystemFilters.has(prop) ? filter.set({disabled: !filters[prop], value: filters[prop]}) : (filter.value = filters[prop])
+            }
+            store.setWatchlistFilter?.(filters.watchlistOnly ? new Set(savedViews?.watchlist || []) : null, {silent: true});
+            touched.forEach(filter => { filter.suspendEvents = false });
+            store.filter?.();
+            let activeSorter = store.sorters?.[0];
+            if (!activeSorter || activeSorter.property !== sortProperty || activeSorter.direction !== sortDirection) {
+                store.sort?.({direction: sortDirection, property: sortProperty})
+            }
+        }
+        grid && (grid.syncHeaderSortState?.(sortProperty, sortDirection), grid.repaintCells?.(), grid.isLoading = false);
+        me.syncControlsFromState({dataMode, filters});
+        me.activePresetId = target.id || null;
+        me.syncSavedPresetsList?.();
+        return {dataMode, filters, sortDirection, sortProperty}
+    }
+
+    /**
+     * @summary Captures live grid filters, active sort column/direction, and `dataMode` into a normalized snapshot.
+     * @returns {{dataMode: String, filters: Object, sortDirection: String, sortProperty: String}} Snapshot of current view state.
+     */
+    captureCurrentViewState() {
+        let me           = this,
+            grid         = me.getReference?.('grid'),
+            store        = grid?.store,
+            stateMode    = me.component?.getStateProvider ? me.getState('dataMode') : (me.component ? null : me.getState?.('dataMode')),
+            activeSorter = store?.sorters?.[0],
+            orgFilter    = store?.getFilter?.('organization'),
+            repoFilter   = store?.getFilter?.('topRepo'),
+            watchFilter  = store?.getFilter?.('watchlist'),
+            rawFilters   = {
+                organization : orgFilter  && !orgFilter.disabled  ? (orgFilter.value  || null) : null,
+                topRepo      : repoFilter && !repoFilter.disabled ? (repoFilter.value || null) : null,
+                watchlistOnly: Boolean(watchFilter && !watchFilter.disabled)
+            };
+        scalarFilterFields.forEach(prop => { rawFilters[prop] = store?.getFilter?.(prop)?.value ?? null });
+        let normalized = SavedViews.normalizePreset({
+            dataMode     : stateMode || grid?.dataMode || 'total',
+            filters      : rawFilters,
+            sortDirection: activeSorter?.direction,
+            sortProperty : activeSorter?.property
+        });
+        normalized.sortProperty = GridContainer.mapSortPropertyForDataMode(normalized.sortProperty, normalized.dataMode);
+        return normalized
+    }
+
+    /**
+     * @summary Detaches saved-views store listeners before destruction.
+     * @param {...*} args Destroy arguments forwarded to `super.destroy`.
+     */
+    destroy(...args) {
+        let me = this;
+        me.getSavedViewsStore?.()?.un?.({
+            hydrated       : me.onSavedViewsHydrated,
+            mutate         : me.syncSavedPresetsList,
+            recordChange   : me.syncSavedPresetsList,
+            scope          : me,
+            watchlistChange: me.syncActiveWatchlistFilter
+        });
+        super.destroy(...args)
+    }
+
+    /**
+     * @summary Resolves the shared `DevIndex.store.SavedViews` store from the StateProvider hierarchy.
+     * @returns {DevIndex.store.SavedViews|null} SavedViews store or null when unavailable.
+     * @protected
+     */
+    getSavedViewsStore() {
+        let component = this.component;
+        return component?.getStateProvider ? (component.getStateProvider()?.getStore?.('savedViews') || null) : null
+    }
+
+    /**
+     * @summary Persists the Grid sparkline animation preference and updates shared state.
+     * @param {Object} data CheckBox change event payload.
+     */
+    onAnimateGridVisualsChange(data) {
+        this.setState('animateGridVisuals', data.value);
+        Neo.main.addon.LocalStorage.updateLocalStorageItem({key: 'devindexAnimateGridVisuals', value: String(data.value), windowId: this.windowId})
+    }
+
+    /**
+     * @summary Applies the clicked saved preset button and updates the drawer status line.
+     * @param {Object} data Button click payload carrying `component.presetId`.
+     */
+    onApplyPresetClick(data) {
+        let me     = this,
+            preset = me.getSavedViewsStore?.()?.getPreset?.(data?.component?.presetId);
+        preset && (me.applyPreset(preset), me.setSavedViewsStatus(`Applied "${preset.name}".`))
+    }
+
+    /**
+     * @summary Updates the grid body horizontal buffer column range when the Settings selector changes.
+     * @param {Object} data ComboBox change payload.
      */
     onBufferColumnRangeChange(data) {
-        if (data.oldValue) {
-            let value = data.value;
-
-            if (Neo.isRecord(value)) {
-                value = value.id
-            }
-
-            this.getReference('grid').body.bufferColumnRange = parseInt(value)
-        }
+        data.oldValue && (this.getReference('grid').body.bufferColumnRange = parseInt(Neo.isRecord(data.value) ? data.value.id : data.value))
     }
 
     /**
      * @summary Updates the View-owned vertical buffer row range when the Settings selector changes.
-     * @param {Object} data
+     * @param {Object} data ComboBox change payload.
      */
     onBufferRowRangeChange(data) {
-        if (data.oldValue) {
-            let value = data.value;
+        data.oldValue && (this.getReference('grid').view.bufferRowRange = parseInt(Neo.isRecord(data.value) ? data.value.id : data.value))
+    }
 
-            if (Neo.isRecord(value)) {
-                value = value.id
-            }
-
-            this.getReference('grid').view.bufferRowRange = parseInt(value)
+    /**
+     * @summary Wires grid selection, controls tab listeners, saved-view subscriptions, and guarded URL country hydration.
+     */
+    onComponentConstructed() {
+        let me         = this,
+            grid       = me.getReference('grid'),
+            activeCode = grid?.store?.getFilter('countryCode')?.value,
+            savedViews = me.getSavedViewsStore?.();
+        grid?.view?.on('select', me.onGridSelect, me);
+        me.getReference('controls-tab-container')?.on('activeIndexChange', me.onControlsTabChange, me);
+        if (savedViews) {
+            savedViews.on({
+                hydrated       : me.onSavedViewsHydrated,
+                mutate         : me.syncSavedPresetsList,
+                recordChange   : me.syncSavedPresetsList,
+                scope          : me,
+                watchlistChange: me.syncActiveWatchlistFilter
+            });
+            me.syncSavedPresetsList?.()
         }
+        if (activeCode) { me.syncCountryField(activeCode); return }
+        let startupGeneration = me.filterSequence || 0;
+        Neo.Main.getByPath({path: 'location.search', windowId: me.windowId}).then(data => {
+            if (me.isDestroyed || (me.filterSequence || 0) !== startupGeneration) return;
+            let store      = me.getReference('grid')?.store,
+                orgFilter  = store?.getFilter('organization'),
+                repoFilter = store?.getFilter('topRepo');
+            if (store?.getFilter('countryCode')?.value || (orgFilter && !orgFilter.disabled && orgFilter.value) || (repoFilter && !repoFilter.disabled && repoFilter.value)) return;
+            let country = data ? new URLSearchParams(data).get('country') : null,
+                field   = country ? me.getReference('country-field') : null;
+            field && (field.value = country)
+        })
+    }
+
+    /**
+     * @summary Populates the Profile tab with the latest selected contributor record when activated.
+     * @param {Object} data Tab activeIndex change payload.
+     */
+    onControlsTabChange(data) {
+        let me = this;
+        data.value === 1 && me.selectedRecord && me.getReference('profile-container')?.updateRecord(me.selectedRecord)
     }
 
     /**
@@ -61,219 +249,311 @@ class MainContainerController extends Controller {
      * @param {Object} data Radio change payload containing the newly selected mode.
      */
     onDataModeChange(data) {
-        if (data.value) { // Radio group: only react to the newly checked item
-            this.setState('dataMode', data.component.dataMode)
-        }
-    }
-
-    /**
-     * @summary Wires grid view selection, controls tab listeners, and any pre-existing country filter state once the component hierarchy is constructed.
-     */
-    onComponentConstructed() {
-        let me         = this,
-            grid       = me.getReference('grid'),
-            activeCode = grid?.store?.getFilter('countryCode')?.value;
-
-        grid.view.on('select', me.onGridSelect, me);
-
-        me.getReference('controls-tab-container').on('activeIndexChange', me.onControlsTabChange, me);
-
-        if (activeCode) {
-            me.syncCountryField(activeCode);
-            return
-        }
-
-        Neo.Main.getByPath({
-            path    : 'location.search',
-            windowId: me.windowId
-        }).then(data => {
-            if (me.isDestroyed) {
-                return
-            }
-
-            let store      = me.getReference('grid')?.store,
-                orgFilter  = store?.getFilter('organization'),
-                repoFilter = store?.getFilter('topRepo');
-
-            if (
-                store?.getFilter('countryCode')?.value ||
-                (orgFilter  && !orgFilter.disabled  && orgFilter.value) ||
-                (repoFilter && !repoFilter.disabled && repoFilter.value)
-            ) {
-                return
-            }
-
-            if (data) {
-                let params  = new URLSearchParams(data),
-                    country = params.get('country'),
-                    field;
-
-                if (country) {
-                    field = me.getReference('country-field');
-
-                    if (field) {
-                        field.value = country
-                    }
-                }
-            }
-        })
-    }
-
-    /**
-     * @param {Object} data
-     */
-    onControlsTabChange(data) {
         let me = this;
-
-        if (data.value === 1 && me.selectedRecord) { // 1 = Profile Tab
-            me.getReference('profile-container')?.updateRecord(me.selectedRecord)
-        }
+        if (me.syncingControls || !data.value) return;
+        me.setState('dataMode', data.component.dataMode);
+        me.activePresetId !== null && (me.activePresetId = null, me.syncSavedPresetsList?.())
     }
 
     /**
-     * @param {Object} data
+     * @summary Deletes the saved preset associated with a clicked delete button.
+     * @param {Object} data Button click payload carrying `component.presetId`.
+     */
+    onDeletePresetClick(data) {
+        let me         = this,
+            presetId   = data?.component?.presetId,
+            savedViews = me.getSavedViewsStore?.(),
+            preset     = savedViews?.getPreset?.(presetId);
+        if (!preset || !savedViews.deletePreset(presetId)) return;
+        me.activePresetId === presetId && (me.activePresetId = null);
+        me.syncSavedPresetsList?.();
+        me.setSavedViewsStatus(`Deleted "${preset.name}".`)
+    }
+
+    /**
+     * @summary Exports saved views and watchlist as JSON into the drawer panel and attempts clipboard copy.
+     * @returns {Promise<void>}
+     */
+    async onExportViewsClick() {
+        let me         = this,
+            savedViews = me.getSavedViewsStore?.(),
+            panel      = me.getReference?.('views-json-panel'),
+            field      = me.getReference?.('views-json-field');
+        if (!savedViews) return;
+        let json   = savedViews.exportJSON(),
+            copied = false;
+        field && (field.value = json);
+        panel && (panel.hidden = false);
+        try { copied = Boolean(await Neo.main?.DomAccess?.writeClipboardText?.({text: json, windowId: me.windowId})) } catch {}
+        !me.isDestroyed && me.setSavedViewsStatus(copied ? 'Copied JSON to clipboard.' : 'Exported JSON ready below.')
+    }
+
+    /**
+     * @summary Applies text or country filter changes through the shared sequence-guarded runner.
+     * @param {Object} data Form field change payload.
+     * @returns {Promise<void>}
      */
     async onFilterChange(data) {
-        let me = this;
-
-        if (data.component.name === 'countryCode' && me.syncingCountryField) {
-            return
-        }
-
-        let grid  = me.getReference('grid'),
-            value = data.component.getSubmitValue();
-
-        if (data.component.name === 'countryCode' && value) {
-            value = value.toUpperCase()
-        }
-
-        if (me.firstFiltering) {
-            me.firstFiltering = false;
-            grid.isLoading = 'Is Loading';
-            await me.timeout(5)
-        }
-
-        grid.store.getFilter(data.component.name).value = value;
-        grid.isLoading = false
+        let me       = this,
+            property = data.component.name;
+        if (me.syncingControls || (property === 'countryCode' && me.syncingCountryField)) return;
+        let value = data.component.getSubmitValue();
+        property === 'countryCode' && value && (value = value.toUpperCase());
+        await MainContainerController.applyFilterChange({controller: me, property, value})
     }
 
     /**
-     * @summary Synchronizes the `country-field` ComboBox to match an externally applied `countryCode` filter
-     * without feeding a conflicting `onFilterChange` write back into `Contributors`.
-     * Clears the field when the active code is absent from the Country store so a stale country name is never displayed.
-     * @param {String|null} countryCode Uppercase country or region code filtering `Contributors`, or `null`.
-     */
-    syncCountryField(countryCode) {
-        let me           = this,
-            countryField = me.getReference('country-field');
-
-        if (!countryField) {
-            return
-        }
-
-        const lowerCode = countryCode ? String(countryCode).trim().toLowerCase() : null,
-              nextValue = lowerCode && countryField.store?.get(lowerCode) ? lowerCode : null;
-
-        me.syncingCountryField = true;
-
-        try {
-            countryField.value = nextValue
-        } finally {
-            me.syncingCountryField = false
-        }
-    }
-
-    /**
-     * @param {Object} data
+     * @summary Mirrors grid scrolling state into shared state so header canvas visuals can adapt.
+     * @param {Object} data Grid scrolling change payload.
      */
     onGridIsScrollingChange(data) {
         this.setState('isScrolling', data.value)
     }
 
     /**
-     * @summary Syncs the selected contributor record into the Profile panel whenever the Profile tab is active
-     * or the panel is popped out in a secondary browser window.
-     * @param {Object} data
+     * @summary Syncs the selected contributor record into the Profile panel when active or popped out.
+     * @param {Object} data Grid selection event payload.
      */
     onGridSelect(data) {
         let me           = this,
             record       = data.record,
             profile      = me.getReference('profile-container'),
             tabContainer = me.getReference('controls-tab-container');
-
         me.selectedRecord = record;
-
-        if (record && profile && (tabContainer?.activeIndex === 1 || profile.isPoppedOut)) {
-            profile.updateRecord(record)
-        }
+        record && profile && (tabContainer?.activeIndex === 1 || profile.isPoppedOut) && profile.updateRecord(record)
     }
 
     /**
-     * @param {Object} data
+     * @summary Toggles the `commitRatio <= 90` automation filter through the shared sequence-guarded runner.
+     * @param {Object} data CheckBox change payload.
+     * @returns {Promise<void>}
      */
     async onHideAutomationChange(data) {
-        let me   = this,
-            grid = me.getReference('grid');
-
-        if (me.firstFiltering) {
-            me.firstFiltering = false;
-            grid.isLoading = 'Is Loading';
-            await me.timeout(5)
-        }
-
-        grid.store.getFilter('commitRatio').value = data.value ? 90 : null;
-        grid.isLoading = false
+        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'commitRatio', value: data.value ? 90 : null})
     }
 
     /**
-     * @param {Object} data
+     * @summary Toggles the `isHireable` filter through the shared sequence-guarded runner.
+     * @param {Object} data CheckBox change payload.
+     * @returns {Promise<void>}
      */
     async onHireableChange(data) {
-        let me   = this,
-            grid = me.getReference('grid');
+        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'isHireable', value: data.value ? true : null})
+    }
 
-        if (me.firstFiltering) {
-            me.firstFiltering = false;
-            grid.isLoading = 'Is Loading';
-            await me.timeout(5)
-        }
+    /**
+     * @summary Validates and imports JSON from the drawer JSON textarea without corrupting existing data on failure.
+     */
+    onImportViewsClick() {
+        let me     = this,
+            panel  = me.getReference?.('views-json-panel'),
+            field  = me.getReference?.('views-json-field'),
+            result = me.getSavedViewsStore?.()?.importJSON(field?.value ?? '');
+        if (!result) return;
+        if (!result.ok) { me.setSavedViewsStatus(result.error, true); return }
+        field && (field.value = '');
+        panel && (panel.hidden = true);
+        me.syncSavedPresetsList?.();
+        me.syncActiveWatchlistFilter();
+        me.setSavedViewsStatus(`Imported ${result.importedPresets} view(s) and ${result.importedWatchlist} bookmark(s).`)
+    }
 
-        grid.store.getFilter('isHireable').value = data.value ? true : null;
-        grid.isLoading = false
+    /**
+     * @summary Saves the current view when Enter is pressed inside the Preset Name input.
+     * @param {Object} data Keydown DOM event payload.
+     */
+    onPresetNameKeyDown(data) {
+        data?.key === 'Enter' && this.onSavePresetClick()
+    }
+
+    /**
+     * @summary Saves active filters, sort order, and `dataMode` under the name entered in `preset-name-field`.
+     */
+    onSavePresetClick() {
+        let me        = this,
+            nameField = me.getReference?.('preset-name-field'),
+            name      = typeof nameField?.value === 'string' ? nameField.value.trim() : '';
+        if (!name) { me.setSavedViewsStatus('Enter a name to save the current view.', true); return }
+        let record = me.saveCurrentView(name);
+        if (!record) { me.setSavedViewsStatus('Unable to save preset.', true); return }
+        nameField && (nameField.value = '');
+        me.activePresetId = record.id;
+        me.syncSavedPresetsList?.();
+        me.setSavedViewsStatus(`Saved "${record.name}".`)
+    }
+
+    /**
+     * @summary Refreshes the preset list and any active watchlist filter once persisted storage finishes hydrating.
+     * @protected
+     */
+    onSavedViewsHydrated() {
+        this.syncSavedPresetsList?.();
+        this.syncActiveWatchlistFilter()
     }
 
     /**
      * @summary Updates the v14 `Neo.grid.View#selectionModel` when the user switches selection modes.
-     * @param {Object} data
+     * @param {Object} data Radio change payload containing `component.selectionModel`.
      */
     onSelectionModelChange(data) {
         this.getReference('grid').view.selectionModel = data.component.selectionModel
     }
 
     /**
-     * @param {Object} data
-     */
-    onAnimateGridVisualsChange(data) {
-        this.setState('animateGridVisuals', data.value);
-
-        Neo.main.addon.LocalStorage.updateLocalStorageItem({
-            key     : 'devindexAnimateGridVisuals',
-            value   : String(data.value),
-            windowId: this.windowId
-        })
-    }
-
-    /**
-     * @param {Object} data
+     * @summary Persists the slow header canvas preference and updates shared state.
+     * @param {Object} data CheckBox change payload.
      */
     onSlowHeaderVisualsChange(data) {
         this.setState('slowHeaderVisuals', data.value);
+        Neo.main.addon.LocalStorage.updateLocalStorageItem({key: 'devindexSlowHeaderVisuals', value: String(data.value), windowId: this.windowId})
+    }
 
-        Neo.main.addon.LocalStorage.updateLocalStorageItem({
-            key     : 'devindexSlowHeaderVisuals',
-            value   : String(data.value),
-            windowId: this.windowId
-        })
+    /**
+     * @summary Opens or closes the JSON import/export panel and clears stale status feedback.
+     */
+    onToggleImportViewsClick() {
+        let me    = this,
+            panel = me.getReference?.('views-json-panel'),
+            field = me.getReference?.('views-json-field');
+        if (!panel) return;
+        let nextHidden = !panel.hidden;
+        !nextHidden && field && (field.value = '');
+        panel.hidden = nextHidden;
+        me.setSavedViewsStatus('');
+        !nextHidden && field?.focus?.()
+    }
+
+    /**
+     * @summary Toggles filtering `Contributors` to bookmarked watchlist contributors via the shared guarded runner.
+     * @param {Object} data CheckBox change payload.
+     * @returns {Promise<void>}
+     */
+    async onWatchlistOnlyChange(data) {
+        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'watchlist', value: Boolean(data.value)})
+    }
+
+    /**
+     * @summary Captures the current view state and persists it as a named preset in `SavedViews`.
+     * @param {String} name Human-readable preset name.
+     * @returns {DevIndex.model.SavedView|null} Created or updated preset record, or null on failure.
+     */
+    saveCurrentView(name) {
+        let savedViews = this.getSavedViewsStore?.();
+        return savedViews ? savedViews.savePreset({...this.captureCurrentViewState(), name}) : null
+    }
+
+    /**
+     * @summary Displays or clears a concise status or validation error message inside the Saved Views section.
+     * @param {String}  message         Message text to show (empty string hides the line).
+     * @param {Boolean} [isError=false] True to apply error styling.
+     * @protected
+     */
+    setSavedViewsStatus(message, isError=false) {
+        let status = this.getReference?.('saved-views-status');
+        status && (status.toggleCls?.('is-error', Boolean(isError)), status.set({hidden: !message, text: message || ''}))
+    }
+
+    /**
+     * @summary Refreshes the `Contributors` watchlist filter set when `Watchlist Only` is currently active.
+     * @protected
+     */
+    syncActiveWatchlistFilter() {
+        let me         = this,
+            store      = me.getReference?.('grid')?.store,
+            filter     = store?.getFilter?.('watchlist'),
+            savedViews = me.getSavedViewsStore?.();
+        filter && !filter.disabled && savedViews && store.setWatchlistFilter?.(new Set(savedViews.watchlist))
+    }
+
+    /**
+     * @summary Synchronizes drawer search, data-mode, and filter controls to match a preset without firing change handlers.
+     * @param {Object} data          Target view state to project onto the drawer controls.
+     * @param {String} data.dataMode Active contribution metric mode.
+     * @param {Object} data.filters  Normalized filter snapshot.
+     * @protected
+     */
+    syncControlsFromState({dataMode, filters}) {
+        let me = this;
+        me.syncingControls = true;
+        try {
+            me.syncCountryField(filters.countryCode);
+            for (const [ref, prop, isToggle] of controlSyncBindings) {
+                let cmp = me.getReference?.(ref);
+                cmp && (isToggle ? (cmp.checked = Boolean(filters[prop])) : (cmp.value = filters[prop] || null))
+            }
+            let modeRadio = me.getReference?.(dataModeRadioRefs[dataMode] || dataModeRadioRefs.total);
+            modeRadio && (modeRadio.checked = true)
+        } finally {
+            me.syncingControls = false
+        }
+    }
+
+    /**
+     * @summary Synchronizes `country-field` to match an externally applied `countryCode` filter without feeding back.
+     * @param {String|null} countryCode Uppercase country or region code filtering `Contributors`, or `null`.
+     */
+    syncCountryField(countryCode) {
+        let me           = this,
+            countryField = me.getReference('country-field');
+        if (!countryField) return;
+        let lowerCode = countryCode ? String(countryCode).trim().toLowerCase() : null,
+            nextValue = countryField.store
+                ? (lowerCode && countryField.store.get(lowerCode) ? lowerCode : null)
+                : (countryCode ? String(countryCode).trim().toUpperCase() : null);
+        me.syncingCountryField = true;
+        try { countryField.value = nextValue } finally { me.syncingCountryField = false }
+    }
+
+    /**
+     * @summary Projects saved presets from `SavedViews` into compact apply/delete rows in `ControlsContainer`.
+     * @protected
+     */
+    syncSavedPresetsList() {
+        let me         = this,
+            list       = me.getReference?.('saved-presets-list'),
+            savedViews = me.getSavedViewsStore?.();
+        if (!list || !savedViews) return;
+        let items = savedViews.count === 0
+            ? [{ntype: 'component', cls: ['devindex-saved-presets-empty'], text: 'No saved views yet'}]
+            : savedViews.items.map(r => ({
+                ntype : 'container',
+                cls   : ['devindex-saved-preset-item'],
+                layout: {ntype: 'hbox', align: 'center'},
+                items : [
+                    {module: Button, ariaLabel: `Apply saved view ${r.name}`,  cls: ['devindex-preset-apply-button'],  flex: 1,      handler: 'onApplyPresetClick',  presetId: r.id, pressed: me.activePresetId === r.id, text: r.name, ui: 'ghost'},
+                    {module: Button, ariaLabel: `Delete saved view ${r.name}`, cls: ['devindex-preset-delete-button'], flex: 'none', handler: 'onDeletePresetClick', iconCls: 'fa-solid fa-trash', presetId: r.id, ui: 'ghost'}
+                ]
+            }));
+        list.removeAll();
+        list.add(items)
+    }
+
+    /**
+     * @summary Shared sequence-guarded runner for interactive filter changes, discarding stale post-await writes.
+     * @param {Object} data            Filter execution payload.
+     * @param {Object} data.controller Controller or prototype-call stand-in instance.
+     * @param {String} data.property   Store filter property name.
+     * @param {*}      data.value      Filter value to apply (`Boolean` when `property === 'watchlist'`).
+     * @returns {Promise<void>}
+     * @static
+     */
+    static async applyFilterChange({controller, property, value}) {
+        let grid = controller.getReference('grid'),
+            seq  = (controller.filterSequence || 0) + 1;
+        controller.filterSequence                 = seq;
+        controller.fieldFilterSequences         ||= {};
+        controller.fieldFilterSequences[property] = seq;
+        controller.activePresetId != null && (controller.activePresetId = null, controller.syncSavedPresetsList?.());
+        if (controller.firstFiltering) {
+            controller.firstFiltering = false;
+            grid.isLoading            = 'Is Loading';
+            await controller.timeout(5)
+        }
+        if (controller.isDestroyed || (controller.presetSequence || 0) > seq || controller.fieldFilterSequences?.[property] !== seq) return;
+        property === 'watchlist'
+            ? grid.store.setWatchlistFilter?.(value ? new Set(controller.getSavedViewsStore?.()?.watchlist || []) : null)
+            : (grid.store.getFilter(property).value = value);
+        grid.isLoading = false
     }
 }
 

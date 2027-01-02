@@ -23,7 +23,8 @@ class ProfileContainer extends Container {
          * @reactive
          */
         bind: {
-            compareLogins: data => data.compareLogins
+            compareLogins  : data => data.compareLogins,
+            watchlistLogins: data => data.watchlistLogins
         },
         /**
          * @member {String[]} cls=['devindex-profile-container']
@@ -158,13 +159,27 @@ class ProfileContainer extends Container {
                             }]
                         }
                     }, {
-                        module   : Button,
-                        ariaLabel: 'Add developer to comparison',
-                        cls      : ['profile-compare-button'],
-                        iconCls  : 'fa-solid fa-code-compare',
-                        reference: 'profile-compare-button',
-                        text     : 'Add to Compare',
-                        ui       : 'secondary'
+                        ntype : 'container',
+                        cls   : ['profile-cta-actions'],
+                        layout: {ntype: 'vbox', align: 'stretch'},
+                        items : [{
+                            module   : Button,
+                            ariaLabel: 'Bookmark developer to watchlist',
+                            cls      : ['profile-watchlist-button'],
+                            iconCls  : 'fa-regular fa-bookmark',
+                            pressed  : false,
+                            reference: 'profile-watchlist-button',
+                            text     : 'Bookmark',
+                            ui       : 'secondary'
+                        }, {
+                            module   : Button,
+                            ariaLabel: 'Add developer to comparison',
+                            cls      : ['profile-compare-button'],
+                            iconCls  : 'fa-solid fa-code-compare',
+                            reference: 'profile-compare-button',
+                            text     : 'Add to Compare',
+                            ui       : 'secondary'
+                        }]
                     }, {
                         ntype    : 'component',
                         tag      : 'div',
@@ -197,7 +212,13 @@ class ProfileContainer extends Container {
                     }]
                 }]
             }]
-        }]
+        }],
+        /**
+         * @summary Normalized lowercase GitHub logins currently bookmarked in the local watchlist.
+         * @member {String[]} watchlistLogins_=[]
+         * @reactive
+         */
+        watchlistLogins_: []
     }
 
     /**
@@ -278,6 +299,18 @@ class ProfileContainer extends Container {
             if (value) {
                 me.hidePopupBlockedNotice()
             }
+        }
+    }
+
+    /**
+     * @summary Syncs the Profile Watchlist bookmark button whenever the shared watchlist changes.
+     * @param {String[]} value    Updated watchlist login list.
+     * @param {String[]} oldValue Previous watchlist login list.
+     * @protected
+     */
+    afterSetWatchlistLogins(value, oldValue) {
+        if (oldValue !== undefined) {
+            this.syncWatchlistButton()
         }
     }
 
@@ -394,11 +427,12 @@ class ProfileContainer extends Container {
             popoutBtn   = me.getReference('popout-button'),
             reattachBtn = me.getReference('reattach-button'),
             dismissBtn  = me.getReference('popup-blocked-dismiss'),
-            compareBtn;
+            compareBtn, watchlistBtn;
 
         me.profileContent = me.getReference('profile-content');
         me.popoutHost     = me.getReference('profile-popout-host');
         compareBtn        = me.profileContent?.getReference('profile-compare-button');
+        watchlistBtn      = me.profileContent?.getReference('profile-watchlist-button');
 
         if (compareBtn) {
             compareBtn.set({
@@ -406,6 +440,14 @@ class ProfileContainer extends Container {
                 handlerScope: me
             });
             me.syncCompareButton()
+        }
+
+        if (watchlistBtn) {
+            watchlistBtn.set({
+                handler     : 'onWatchlistButtonClick',
+                handlerScope: me
+            });
+            me.syncWatchlistButton()
         }
 
         if (popoutBtn) {
@@ -452,6 +494,28 @@ class ProfileContainer extends Container {
      */
     onPopout() {
         this.isPoppedOut = true
+    }
+
+    /**
+     * @summary Toggles the currently displayed developer in or out of the persistent local watchlist.
+     * @protected
+     */
+    onWatchlistButtonClick() {
+        let me    = this,
+            login = me.currentRecord?.login;
+
+        if (!login) {
+            return
+        }
+
+        let viewportController = me.up('viewport')?.getController?.();
+
+        if (viewportController?.toggleWatchlistLogin) {
+            viewportController.toggleWatchlistLogin(login);
+            return
+        }
+
+        me.getStateProvider?.()?.getStore?.('savedViews')?.toggleBookmark?.(login)
     }
 
     /**
@@ -554,6 +618,54 @@ class ProfileContainer extends Container {
     }
 
     /**
+     * @summary Updates the Watchlist bookmark button label, icon, and `aria-pressed` state for `currentRecord`.
+     * @protected
+     */
+    syncWatchlistButton() {
+        let me      = this,
+            content = me.profileContent || me.getReference('profile-content'),
+            btn     = content?.getReference('profile-watchlist-button'),
+            login   = me.currentRecord?.login || '',
+            logins  = Array.isArray(me.watchlistLogins) ? me.watchlistLogins : [];
+
+        if (!btn) {
+            return
+        }
+
+        if (!login) {
+            btn.set({
+                ariaLabel: 'Bookmark developer to watchlist',
+                disabled : true,
+                iconCls  : 'fa-regular fa-bookmark',
+                pressed  : false,
+                text     : 'Bookmark'
+            });
+            return
+        }
+
+        let lower       = login.toLowerCase(),
+            inWatchlist = logins.some(item => String(item).toLowerCase() === lower);
+
+        if (inWatchlist) {
+            btn.set({
+                ariaLabel: `Remove @${login} from watchlist`,
+                disabled : false,
+                iconCls  : 'fa-solid fa-bookmark',
+                pressed  : true,
+                text     : 'Bookmarked'
+            })
+        } else {
+            btn.set({
+                ariaLabel: `Bookmark @${login} to watchlist`,
+                disabled : false,
+                iconCls  : 'fa-regular fa-bookmark',
+                pressed  : false,
+                text     : 'Bookmark'
+            })
+        }
+    }
+
+    /**
      * @summary Renders `record` into the live profile subtree whether docked in Window 1 or detached in Window 2.
      * @param {Object|null} record
      */
@@ -571,6 +683,7 @@ class ProfileContainer extends Container {
 
         me.currentRecord = record || null;
         me.syncCompareButton();
+        me.syncWatchlistButton();
 
         if (!content || !wrapper || !holder || !header) {
             return

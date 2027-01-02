@@ -1,0 +1,256 @@
+import {test, expect}  from '@playwright/test';
+import {readFileSync}  from 'node:fs';
+import path            from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+/**
+ * Expected contributor rows in global rank order read directly from `users.jsonl` so assertions never derive
+ * expectations from the component under test.
+ * @type {Object[]}
+ */
+const contributorsByRank = readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../apps/devindex/resources/data/users.jsonl'), 'utf-8'
+).trim().split('\n').map(line => JSON.parse(line));
+
+/**
+ * @summary Computes total private contributions for a raw `users.jsonl` contributor entry.
+ * @param {Object} entry
+ * @returns {Number}
+ */
+function totalPrivate(entry) {
+    return Array.isArray(entry.py) ? entry.py.reduce((sum, val) => sum + val, 0) : 0
+}
+
+/**
+ * @summary Finds two top-10 visible contributors whose Total DESC order is opposite to their Private DESC order.
+ * @returns {{firstRank: Number, firstUser: Object, secondRank: Number, secondUser: Object}}
+ */
+function pickDivergentPair() {
+    const top = contributorsByRank.slice(0, 10);
+
+    for (let i = 0; i < top.length; i++) {
+        for (let j = i + 1; j < top.length; j++) {
+            if (top[i].tc > top[j].tc && totalPrivate(top[j]) > totalPrivate(top[i])) {
+                return {
+                    firstRank : i + 1,
+                    firstUser : top[i],
+                    secondRank: j + 1,
+                    secondUser: top[j]
+                }
+            }
+        }
+    }
+
+    return {
+        firstRank : 1,
+        firstUser : top[0],
+        secondRank: 2,
+        secondUser: top[1]
+    }
+}
+
+/**
+ * @summary Waits for DevIndex to render its initial grid rows and finish streaming the index.
+ * @param {import('@playwright/test').Page} page
+ */
+async function waitForGridReady(page) {
+    await page.waitForSelector('[role="grid"]', {state: 'visible', timeout: 30000});
+    await expect(page.locator('.neo-grid-row').nth(5)).toBeVisible({timeout: 30000});
+    await expect(page.locator('.devindex-status-toolbar .neo-progress')).toBeHidden({timeout: 30000})
+}
+
+/**
+ * @summary Reads visible grid row usernames ordered by actual rendered top coordinate (ignoring hidden pooled rows).
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<String[]>}
+ */
+async function getVisibleRowLogins(page) {
+    return page.evaluate(() => {
+        const rows = Array.from(document.querySelectorAll('.neo-grid-row'))
+            .filter(row => {
+                const style = getComputedStyle(row),
+                      rect  = row.getBoundingClientRect();
+
+                return style.display !== 'none' &&
+                       style.visibility !== 'hidden' &&
+                       rect.height > 0 &&
+                       row.hasAttribute('data-record-id')
+            })
+            .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+
+        return rows
+            .map(row => row.querySelector('.neo-username')?.textContent?.trim().toLowerCase() || '')
+            .filter(Boolean)
+    })
+}
+
+/**
+ * @summary Clicks the visible grid row for a given 1-based rank.
+ * @param {import('@playwright/test').Page} page
+ * @param {Number} rank
+ */
+async function selectRowByRank(page, rank) {
+    const row = page.locator(`.neo-grid-row[data-row-id="${rank - 1}"]`).first();
+
+    if (await row.count()) {
+        await row.locator('.neo-grid-cell[aria-colindex="2"]').click()
+    } else {
+        await page.locator('.neo-grid-row').nth(rank - 1).locator('.neo-grid-cell[aria-colindex="2"]').click()
+    }
+}
+
+test.describe('DevIndex Watchlist & Saved Filter Presets', () => {
+    test('bookmarks contributors, filters grid to watchlist, survives online reload, reapplies preset offline with zero server calls, and round-trips JSON export/import', async ({context, page}) => {
+        const errors                                          = [],
+              {firstRank, firstUser, secondRank, secondUser}  = pickDivergentPair(),
+              expectedTotalOrder                              = [firstUser.l.toLowerCase(), secondUser.l.toLowerCase()],
+              expectedPrivateOrder                            = [firstUser, secondUser]
+                  .sort((a, b) => totalPrivate(b) - totalPrivate(a))
+                  .map(user => user.l.toLowerCase());
+
+        let ignoreOfflineAvatarErrors = false;
+
+        page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+        page.on('console', msg => {
+            if (msg.type() === 'error') {
+                const text = msg.text();
+
+                if (ignoreOfflineAvatarErrors && text.includes('ERR_INTERNET_DISCONNECTED')) {
+                    return
+                }
+
+                errors.push(`console.error: ${text}`)
+            }
+        });
+
+        await page.setViewportSize({width: 1600, height: 960});
+        await page.goto('/apps/devindex/');
+        await waitForGridReady(page);
+
+        // Start from clean persistence state so local reruns stay deterministic
+        await page.evaluate(() => {
+            window.localStorage.removeItem('devindexSavedViews')
+        });
+        await page.reload();
+        await waitForGridReady(page);
+
+        // 1. Open Search & Settings drawer and bookmark two contributors from ProfileContainer
+        await page.getByRole('button', {name: 'Toggle Search & Settings panel'}).click();
+        await page.locator('.neo-tab-header-button', {hasText: 'Profile'}).click();
+
+        const watchlistBtn = page.locator('.profile-watchlist-button');
+
+        await selectRowByRank(page, firstRank);
+        await expect(page.locator('.profile-login')).toHaveText(`@${firstUser.l}`, {timeout: 10000});
+        await expect(watchlistBtn).toBeEnabled();
+        await expect(watchlistBtn).toHaveAttribute('aria-pressed', 'false');
+        await watchlistBtn.click();
+        await expect(watchlistBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(watchlistBtn).toContainText('Bookmarked');
+
+        await selectRowByRank(page, secondRank);
+        await expect(page.locator('.profile-login')).toHaveText(`@${secondUser.l}`, {timeout: 10000});
+        await expect(watchlistBtn).toHaveAttribute('aria-pressed', 'false');
+        await watchlistBtn.click();
+        await expect(watchlistBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(watchlistBtn).toContainText('Bookmarked');
+
+        // 2. Switch to Search tab, verify Watchlist Only count label, and filter the 50k grid
+        await page.locator('.neo-tab-header-button', {hasText: 'Search'}).click();
+
+        const watchlistFilter = page.locator('.devindex-watchlist-filter');
+        await expect(watchlistFilter).toContainText('Watchlist Only (2)');
+        await watchlistFilter.click();
+
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Visible Rows: 2', {timeout: 10000});
+        await expect.poll(() => getVisibleRowLogins(page)).toEqual(expectedTotalOrder);
+
+        // 3. Switch to Private Contributions (reversing visual row order) and save as a named preset
+        await page.locator('.devindex-controls-container .neo-radiofield', {hasText: 'Private Contributions'}).click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Private Contributions:', {timeout: 10000});
+        await expect.poll(() => getVisibleRowLogins(page)).toEqual(expectedPrivateOrder);
+
+        const presetInput = page.locator('.devindex-preset-name-field input');
+        await presetInput.fill('Private Watchlist');
+        await page.locator('.devindex-save-view-button').click();
+
+        const savedPresetBtn = page.locator('.devindex-preset-apply-button', {hasText: 'Private Watchlist'});
+        await expect(savedPresetBtn).toBeVisible();
+        await expect(savedPresetBtn).toHaveAttribute('aria-pressed', 'true');
+
+        // 4. Online reload: verify BOTH bookmarks and saved presets survive cleanly
+        await page.reload();
+        await waitForGridReady(page);
+
+        await page.getByRole('button', {name: 'Toggle Search & Settings panel'}).click();
+        await expect(page.locator('.devindex-watchlist-filter')).toContainText('Watchlist Only (2)', {timeout: 10000});
+        await expect(page.locator('.devindex-preset-apply-button', {hasText: 'Private Watchlist'})).toBeVisible({timeout: 10000});
+
+        // Confirm Profile bookmark state also survived reload
+        await page.locator('.neo-tab-header-button', {hasText: 'Profile'}).click();
+        await selectRowByRank(page, firstRank);
+        await expect(page.locator('.profile-login')).toHaveText(`@${firstUser.l}`, {timeout: 10000});
+        await expect(page.locator('.profile-watchlist-button')).toHaveAttribute('aria-pressed', 'true');
+
+        // Return to Search tab before warm-tab offline reapply
+        await page.locator('.neo-tab-header-button', {hasText: 'Search'}).click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Total Contributions:');
+
+        // 5. Warm-tab offline reapply: disconnect while tab stays open, reapply preset with ZERO server calls
+        const offlineServerRequests = [];
+        const requestListener       = req => {
+            const url = req.url();
+
+            if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:')) {
+                offlineServerRequests.push(url)
+            }
+        };
+
+        page.on('request', requestListener);
+        ignoreOfflineAvatarErrors = true;
+
+        try {
+            await context.setOffline(true);
+
+            await page.locator('.devindex-preset-apply-button', {hasText: 'Private Watchlist'}).click();
+
+            await expect(page.locator('.devindex-status-toolbar')).toContainText('Private Contributions:', {timeout: 10000});
+            await expect(page.locator('.devindex-status-toolbar')).toContainText('Visible Rows: 2', {timeout: 10000});
+            await expect(page.locator('.devindex-controls-container .neo-radiofield', {hasText: 'Private Contributions'}).locator('input')).toBeChecked();
+            await expect(page.locator('.devindex-watchlist-filter input')).toBeChecked();
+
+            // Verify actual rendered row order matches Private Contributions DESC with zero server requests
+            await expect.poll(() => getVisibleRowLogins(page)).toEqual(expectedPrivateOrder);
+            expect(offlineServerRequests).toEqual([])
+        } finally {
+            await context.setOffline(false);
+            ignoreOfflineAvatarErrors = false;
+            page.off('request', requestListener)
+        }
+
+        // 6. Export JSON, reject malformed JSON without corruption, delete preset, and re-import cleanly
+        await page.locator('.devindex-views-io-button', {hasText: 'Export'}).click();
+        const jsonTextarea = page.locator('.devindex-views-json-field textarea');
+        await expect(jsonTextarea).toBeVisible();
+
+        const exportedJson = await jsonTextarea.inputValue();
+        expect(JSON.parse(exportedJson).presets).toHaveLength(1);
+        expect(JSON.parse(exportedJson).watchlist).toHaveLength(2);
+
+        // Malformed JSON shows error feedback and leaves existing preset + watchlist intact
+        await jsonTextarea.fill('{invalid json');
+        await page.locator('.devindex-views-json-apply').click();
+        await expect(page.locator('.devindex-saved-views-status')).toContainText('Invalid JSON');
+        await expect(page.locator('.devindex-preset-apply-button', {hasText: 'Private Watchlist'})).toBeVisible();
+
+        // Delete preset, then re-import the exported JSON and confirm full restoration
+        await page.locator('.devindex-preset-delete-button').first().click();
+        await expect(page.locator('.devindex-saved-presets-empty')).toBeVisible();
+
+        await jsonTextarea.fill(exportedJson);
+        await page.locator('.devindex-views-json-apply').click();
+        await expect(page.locator('.devindex-preset-apply-button', {hasText: 'Private Watchlist'})).toBeVisible();
+
+        expect(errors).toEqual([])
+    })
+});

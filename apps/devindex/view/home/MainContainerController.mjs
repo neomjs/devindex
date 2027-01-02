@@ -35,6 +35,16 @@ class MainContainerController extends Controller {
      */
     activePresetId = null
     /**
+     * @member {Boolean} applyingPreset=false
+     * @protected
+     */
+    applyingPreset = false
+    /**
+     * @member {Neo.data.Store|null} boundContributorsStore=null
+     * @protected
+     */
+    boundContributorsStore = null
+    /**
      * @member {Object|null} fieldFilterSequences=null
      * @protected
      */
@@ -80,35 +90,77 @@ class MainContainerController extends Controller {
             normalized                         = SavedViews.normalizePreset(target),
             {dataMode, filters, sortDirection} = normalized,
             sortProperty                       = GridContainer.mapSortPropertyForDataMode(normalized.sortProperty, dataMode);
-        me.filterSequence         = seq;
-        me.presetSequence         = seq;
-        me.fieldFilterSequences ||= {};
-        filterProperties.forEach(prop => { me.fieldFilterSequences[prop] = seq });
-        (me.component?.getStateProvider || (!me.component && me.setState)) && me.setState('dataMode', dataMode);
-        grid && grid.dataMode !== dataMode && (grid.dataMode = dataMode);
-        if (store) {
-            let touched = [];
-            for (const prop of filterProperties) {
-                if (prop === 'watchlist') continue;
-                let filter = store.getFilter?.(prop);
-                if (!filter) continue;
-                filter.suspendEvents = true;
-                touched.push(filter);
-                ecosystemFilters.has(prop) ? filter.set({disabled: !filters[prop], value: filters[prop]}) : (filter.value = filters[prop])
+        me.bindContributorsStore?.(store || me.getContributorsStore?.());
+        me.applyingPreset = true;
+        try {
+            me.filterSequence         = seq;
+            me.presetSequence         = seq;
+            me.fieldFilterSequences ||= {};
+            filterProperties.forEach(prop => { me.fieldFilterSequences[prop] = seq });
+            (me.component?.getStateProvider || (!me.component && me.setState)) && me.setState('dataMode', dataMode);
+            grid && grid.dataMode !== dataMode && (grid.dataMode = dataMode);
+            if (store) {
+                let touched = [];
+                for (const prop of filterProperties) {
+                    if (prop === 'watchlist') continue;
+                    let filter = store.getFilter?.(prop);
+                    if (!filter) continue;
+                    filter.suspendEvents = true;
+                    touched.push(filter);
+                    ecosystemFilters.has(prop) ? filter.set({disabled: !filters[prop], value: filters[prop]}) : (filter.value = filters[prop])
+                }
+                store.setWatchlistFilter?.(filters.watchlistOnly ? new Set(savedViews?.watchlist || []) : null, {silent: true});
+                touched.forEach(filter => { filter.suspendEvents = false });
+                store.filter?.();
+                let activeSorter = store.sorters?.[0];
+                if (!activeSorter || activeSorter.property !== sortProperty || activeSorter.direction !== sortDirection) {
+                    store.sort?.({direction: sortDirection, property: sortProperty})
+                }
             }
-            store.setWatchlistFilter?.(filters.watchlistOnly ? new Set(savedViews?.watchlist || []) : null, {silent: true});
-            touched.forEach(filter => { filter.suspendEvents = false });
-            store.filter?.();
-            let activeSorter = store.sorters?.[0];
-            if (!activeSorter || activeSorter.property !== sortProperty || activeSorter.direction !== sortDirection) {
-                store.sort?.({direction: sortDirection, property: sortProperty})
-            }
+            grid && (grid.syncHeaderSortState?.(sortProperty, sortDirection), grid.repaintCells?.(), grid.isLoading = false);
+            me.syncControlsFromState({dataMode, filters});
+            me.activePresetId = target.id || null;
+            me.syncSavedPresetsList?.()
+        } finally {
+            me.applyingPreset = false
         }
-        grid && (grid.syncHeaderSortState?.(sortProperty, sortDirection), grid.repaintCells?.(), grid.isLoading = false);
-        me.syncControlsFromState({dataMode, filters});
-        me.activePresetId = target.id || null;
-        me.syncSavedPresetsList?.();
         return {dataMode, filters, sortDirection, sortProperty}
+    }
+
+    /**
+     * @summary Subscribes to `contributors` store sort and filter events so active preset state stays synchronized.
+     * @param {Neo.data.Store|null} store Contributors store instance to observe.
+     * @protected
+     */
+    bindContributorsStore(store) {
+        let me = this;
+        if (me.boundContributorsStore === store) return;
+        me.boundContributorsStore?.un?.({
+            filter: me.onStoreViewStateChange,
+            scope : me,
+            sort  : me.onStoreViewStateChange
+        });
+        me.boundContributorsStore = store || null;
+        store?.on?.({
+            filter: me.onStoreViewStateChange,
+            scope : me,
+            sort  : me.onStoreViewStateChange
+        })
+    }
+
+    /**
+     * @summary Captures live view state for active-preset comparison, returning `null` when no string sorter is active.
+     * @returns {{dataMode: String, filters: Object, sortDirection: String, sortProperty: String}|null} Comparable view snapshot or null.
+     * @protected
+     */
+    captureComparableViewState() {
+        let me           = this,
+            store        = me.getContributorsStore?.(),
+            activeSorter = store?.sorters?.[0];
+        if (store && (!activeSorter || typeof activeSorter.property !== 'string' || !activeSorter.property.trim())) {
+            return null
+        }
+        return me.captureCurrentViewState()
     }
 
     /**
@@ -141,19 +193,33 @@ class MainContainerController extends Controller {
     }
 
     /**
-     * @summary Detaches saved-views store listeners before destruction.
+     * @summary Detaches contributors and saved-views store listeners before destruction.
      * @param {...*} args Destroy arguments forwarded to `super.destroy`.
      */
     destroy(...args) {
         let me = this;
+        me.bindContributorsStore?.(null);
         me.getSavedViewsStore?.()?.un?.({
             hydrated       : me.onSavedViewsHydrated,
-            mutate         : me.syncSavedPresetsList,
-            recordChange   : me.syncSavedPresetsList,
+            mutate         : me.onSavedViewsMutate,
+            recordChange   : me.onSavedViewsMutate,
             scope          : me,
             watchlistChange: me.syncActiveWatchlistFilter
         });
         super.destroy(...args)
+    }
+
+    /**
+     * @summary Resolves the active `DevIndex.store.Contributors` instance from the grid or StateProvider hierarchy.
+     * @returns {DevIndex.store.Contributors|null} Contributors store or null when unavailable.
+     * @protected
+     */
+    getContributorsStore() {
+        let me        = this,
+            gridStore = me.getReference?.('grid')?.store;
+        if (gridStore) return gridStore;
+        let component = me.component;
+        return component?.getStateProvider ? (component.getStateProvider()?.getStore?.('contributors') || null) : null
     }
 
     /**
@@ -207,15 +273,17 @@ class MainContainerController extends Controller {
     onComponentConstructed() {
         let me         = this,
             grid       = me.getReference('grid'),
-            activeCode = grid?.store?.getFilter('countryCode')?.value,
+            store      = me.getContributorsStore?.() || grid?.store,
+            activeCode = store?.getFilter('countryCode')?.value,
             savedViews = me.getSavedViewsStore?.();
         grid?.view?.on('select', me.onGridSelect, me);
+        me.bindContributorsStore?.(store);
         me.getReference('controls-tab-container')?.on('activeIndexChange', me.onControlsTabChange, me);
         if (savedViews) {
             savedViews.on({
                 hydrated       : me.onSavedViewsHydrated,
-                mutate         : me.syncSavedPresetsList,
-                recordChange   : me.syncSavedPresetsList,
+                mutate         : me.onSavedViewsMutate,
+                recordChange   : me.onSavedViewsMutate,
                 scope          : me,
                 watchlistChange: me.syncActiveWatchlistFilter
             });
@@ -252,7 +320,7 @@ class MainContainerController extends Controller {
         let me = this;
         if (me.syncingControls || !data.value) return;
         me.setState('dataMode', data.component.dataMode);
-        me.activePresetId !== null && (me.activePresetId = null, me.syncSavedPresetsList?.())
+        me.syncActivePresetState?.()
     }
 
     /**
@@ -353,6 +421,7 @@ class MainContainerController extends Controller {
         if (!result.ok) { me.setSavedViewsStatus(result.error, true); return }
         field && (field.value = '');
         panel && (panel.hidden = true);
+        me.syncActivePresetState?.(false, false);
         me.syncSavedPresetsList?.();
         me.syncActiveWatchlistFilter();
         me.setSavedViewsStatus(`Imported ${result.importedPresets} view(s) and ${result.importedWatchlist} bookmark(s).`)
@@ -374,6 +443,7 @@ class MainContainerController extends Controller {
             nameField = me.getReference?.('preset-name-field'),
             name      = typeof nameField?.value === 'string' ? nameField.value.trim() : '';
         if (!name) { me.setSavedViewsStatus('Enter a name to save the current view.', true); return }
+        me.bindContributorsStore?.(me.getContributorsStore?.());
         let record = me.saveCurrentView(name);
         if (!record) { me.setSavedViewsStatus('Unable to save preset.', true); return }
         nameField && (nameField.value = '');
@@ -392,6 +462,16 @@ class MainContainerController extends Controller {
     }
 
     /**
+     * @summary Revalidates any highlighted preset when `SavedViews` records change and refreshes the drawer list.
+     * @protected
+     */
+    onSavedViewsMutate() {
+        let me = this;
+        me.syncActivePresetState?.(false, false);
+        me.syncSavedPresetsList?.()
+    }
+
+    /**
      * @summary Updates the v14 `Neo.grid.View#selectionModel` when the user switches selection modes.
      * @param {Object} data Radio change payload containing `component.selectionModel`.
      */
@@ -406,6 +486,14 @@ class MainContainerController extends Controller {
     onSlowHeaderVisualsChange(data) {
         this.setState('slowHeaderVisuals', data.value);
         Neo.main.addon.LocalStorage.updateLocalStorageItem({key: 'devindexSlowHeaderVisuals', value: String(data.value), windowId: this.windowId})
+    }
+
+    /**
+     * @summary Reconciles the highlighted preset whenever the contributors store sort or filter state changes.
+     * @protected
+     */
+    onStoreViewStateChange() {
+        !this.applyingPreset && this.syncActivePresetState()
     }
 
     /**
@@ -451,6 +539,33 @@ class MainContainerController extends Controller {
     setSavedViewsStatus(message, isError=false) {
         let status = this.getReference?.('saved-views-status');
         status && (status.toggleCls?.('is-error', Boolean(isError)), status.set({hidden: !message, text: message || ''}))
+    }
+
+    /**
+     * @summary Reconciles `activePresetId` and preset button `aria-pressed` state against the live view snapshot.
+     * @param {Boolean} [allowRematch=true] True to re-highlight a saved preset when manual changes restore its exact snapshot.
+     * @param {Boolean} [refreshList=true]  True to refresh the drawer preset buttons when the active id changes.
+     * @protected
+     */
+    syncActivePresetState(allowRematch=true, refreshList=true) {
+        let me         = this,
+            savedViews = me.getSavedViewsStore?.();
+        if (me.applyingPreset || !savedViews) return;
+        let current    = me.captureComparableViewState(),
+            active     = me.activePresetId ? savedViews.getPreset?.(me.activePresetId) : null,
+            nextActive = null;
+        if (current) {
+            if (active && MainContainerController.matchesPresetState(active, current)) {
+                nextActive = active.id
+            } else if (allowRematch) {
+                let matched = savedViews.items.find(item => MainContainerController.matchesPresetState(item, current));
+                nextActive = matched?.id || null
+            }
+        }
+        if (nextActive !== me.activePresetId) {
+            me.activePresetId = nextActive;
+            refreshList && me.syncSavedPresetsList?.()
+        }
     }
 
     /**
@@ -554,6 +669,20 @@ class MainContainerController extends Controller {
             ? grid.store.setWatchlistFilter?.(value ? new Set(controller.getSavedViewsStore?.()?.watchlist || []) : null)
             : (grid.store.getFilter(property).value = value);
         grid.isLoading = false
+    }
+
+    /**
+     * @summary Checks whether a saved preset matches a normalized live view snapshot after mode-aware sort mapping.
+     * @param {Object|null} preset    SavedView record or preset object.
+     * @param {Object|null} viewState Normalized live view snapshot.
+     * @returns {Boolean} True when data mode, sort property/direction, and all filters match identically.
+     * @static
+     */
+    static matchesPresetState(preset, viewState) {
+        if (!preset || !viewState) return false;
+        let normalized = SavedViews.normalizePreset(preset);
+        normalized.sortProperty = GridContainer.mapSortPropertyForDataMode(normalized.sortProperty, normalized.dataMode);
+        return SavedViews.areViewStatesEqual(normalized, viewState)
     }
 }
 

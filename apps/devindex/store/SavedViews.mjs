@@ -2,6 +2,7 @@ import SavedView from '../model/SavedView.mjs';
 import Store     from '../../../node_modules/neo.mjs/src/data/Store.mjs';
 
 const
+    allFilterKeys        = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name', 'organization', 'topRepo', 'watchlistOnly'],
     currentSchemaVersion = 1,
     defaultSortByMode    = {commits: 'totalCommits', private: 'totalPrivateContributions', public: 'totalPublicContributions', total: 'totalContributions'},
     textFilterKeys       = ['bio', 'login', 'name', 'topRepo'],
@@ -223,6 +224,11 @@ class SavedViews extends Store {
 
     /**
      * @summary Creates or updates a named filter preset record and persists the store.
+     *
+     * Matches existing presets by normalized distinct `name` so same-name updates and repeat imports remain
+     * idempotent, while distinct names whose candidate slug `id` collides with an existing preset receive a
+     * deterministic unique suffix (`<slug>-2`, `<slug>-3`, ...) without overwriting the existing entry.
+     *
      * @param {Object}  presetData     Preset attributes (`name`, `dataMode`, `filters`, `sortDirection`, `sortProperty`).
      * @param {Boolean} [persist=true] True to persist the updated snapshot.
      * @returns {DevIndex.model.SavedView|null} Saved preset record, or null when the name is empty.
@@ -233,7 +239,7 @@ class SavedViews extends Store {
         if (!rawName) return null;
         let now        = new Date().toISOString(),
             lowerName  = rawName.toLowerCase(),
-            existing   = (presetData.id ? me.get(presetData.id) : null) || me.items.find(item => item.name?.toLowerCase() === lowerName) || null,
+            existing   = me.items.find(item => item.name?.trim().toLowerCase() === lowerName) || null,
             normalized = SavedViews.normalizePreset(presetData);
         me.storageGeneration++;
         if (existing) {
@@ -242,7 +248,7 @@ class SavedViews extends Store {
             return existing
         }
         let requestedId = typeof presetData.id === 'string' ? presetData.id.trim() : '',
-            base        = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'saved-view',
+            base        = SavedViews.slugifyPresetName(rawName),
             id          = requestedId && !me.get(requestedId) ? requestedId : base,
             suffix      = 2;
         while (me.get(id)) id = `${base}-${suffix++}`;
@@ -317,6 +323,26 @@ class SavedViews extends Store {
     }
 
     /**
+     * @summary Compares two normalized view snapshots for exact data-mode, sort, and filter equality.
+     * @param {Object|null} stateA First normalized view state snapshot.
+     * @param {Object|null} stateB Second normalized view state snapshot.
+     * @returns {Boolean} True when both snapshots represent identical view state.
+     * @static
+     */
+    static areViewStatesEqual(stateA, stateB) {
+        if (!stateA || !stateB) return false;
+        if (stateA.dataMode !== stateB.dataMode || stateA.sortDirection !== stateB.sortDirection || stateA.sortProperty !== stateB.sortProperty) {
+            return false
+        }
+        let filtersA = stateA.filters || {},
+            filtersB = stateB.filters || {};
+        for (const key of allFilterKeys) {
+            if (filtersA[key] !== filtersB[key]) return false
+        }
+        return true
+    }
+
+    /**
      * @summary Normalizes a preset filter snapshot into canonical DevIndex filter fields.
      * @param {Object|null} rawFilters Raw filter object.
      * @returns {Object} Normalized filter snapshot.
@@ -383,6 +409,16 @@ class SavedViews extends Store {
     }
 
     /**
+     * @summary Converts a human-readable preset name into a lowercase hyphenated slug identifier.
+     * @param {String} name Trimmed preset name.
+     * @returns {String} Alphanumeric-hyphen slug or `'saved-view'` fallback.
+     * @static
+     */
+    static slugifyPresetName(name) {
+        return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'saved-view'
+    }
+
+    /**
      * @summary Validates a parsed JSON object against the saved-views schema without side effects.
      * @param {*} parsed Parsed JSON value to inspect.
      * @returns {{error: String|null, hasPresets: Boolean, hasWatchlist: Boolean, ok: Boolean, presets: Object[], watchlist: String[]}} Validation result.
@@ -425,7 +461,7 @@ class SavedViews extends Store {
                 if ('filters' in item && item.filters !== null && (typeof item.filters !== 'object' || Array.isArray(item.filters))) {
                     return {...fail, error: `Preset "${name}" has invalid "filters" object.`}
                 }
-                let slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'saved-view';
+                let slug = SavedViews.slugifyPresetName(name);
                 presets.push({
                     createdAt: typeof item.createdAt === 'string' ? item.createdAt : null,
                     ...SavedViews.normalizePreset(item),

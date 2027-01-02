@@ -724,4 +724,186 @@ test.describe('DevIndex Watchlist & Saved Filter Presets', () => {
             root.destroy()
         }
     });
+
+    test('SavedViews preserves distinct preset names with colliding slug IDs across import and reload while keeping same-name updates and repeat imports idempotent', async () => {
+        const storage = createMemoryStorage(),
+              storeA  = Neo.create(SavedViewsStore, {storageAdapter: storage});
+
+        try {
+            // Save 'Jan-Feb' in Private, export JSON, then delete it
+            const first = storeA.savePreset({
+                dataMode     : 'private',
+                filters      : {},
+                name         : 'Jan-Feb',
+                sortDirection: 'DESC',
+                sortProperty : 'totalPrivateContributions'
+            });
+
+            expect(first.id).toBe('jan-feb');
+            const exportedJson = storeA.exportJSON();
+            expect(storeA.deletePreset(first.id)).toBe(true);
+            expect(storeA.count).toBe(0);
+
+            // In Total mode save 'Jan Feb' (same slug 'jan-feb') and 'Other'
+            const spacePreset = storeA.savePreset({
+                dataMode     : 'total',
+                filters      : {},
+                name         : 'Jan Feb',
+                sortDirection: 'DESC',
+                sortProperty : 'totalContributions'
+            });
+            const otherPreset = storeA.savePreset({
+                dataMode     : 'total',
+                filters      : {},
+                name         : 'Other',
+                sortDirection: 'DESC',
+                sortProperty : 'totalContributions'
+            });
+
+            expect(spacePreset.id).toBe('jan-feb');
+            expect(otherPreset.id).toBe('other');
+
+            // Import unchanged exported JSON -> both 'Jan Feb' and 'Jan-Feb' must survive with distinct IDs
+            const firstImport = storeA.importJSON(exportedJson);
+            expect(firstImport).toEqual({
+                error            : null,
+                importedPresets  : 1,
+                importedWatchlist: 0,
+                ok               : true
+            });
+
+            expect(storeA.count).toBe(3);
+            const byName = new Map(storeA.items.map(item => [item.name, item]));
+            expect(byName.get('Jan Feb')?.id).toBe('jan-feb');
+            expect(byName.get('Jan Feb')?.dataMode).toBe('total');
+            expect(byName.get('Other')?.id).toBe('other');
+            expect(byName.get('Other')?.dataMode).toBe('total');
+            expect(byName.get('Jan-Feb')?.id).toBe('jan-feb-2');
+            expect(byName.get('Jan-Feb')?.dataMode).toBe('private');
+
+            // Control: repeating the exact same JSON import twice is idempotent and creates zero duplicates
+            const secondImport = storeA.importJSON(exportedJson);
+            expect(secondImport.ok).toBe(true);
+            expect(storeA.count).toBe(3);
+            expect(storeA.getPreset('jan-feb')?.name).toBe('Jan Feb');
+            expect(storeA.getPreset('jan-feb')?.dataMode).toBe('total');
+            expect(storeA.getPreset('jan-feb-2')?.name).toBe('Jan-Feb');
+            expect(storeA.getPreset('jan-feb-2')?.dataMode).toBe('private');
+
+            // Control: same-name preset update overwrites cleanly without duplicating
+            const updatedSpace = storeA.savePreset({
+                dataMode     : 'public',
+                filters      : {},
+                name         : 'jan feb',
+                sortDirection: 'DESC',
+                sortProperty : 'totalPublicContributions'
+            });
+            expect(updatedSpace.id).toBe('jan-feb');
+            expect(updatedSpace.dataMode).toBe('public');
+            expect(storeA.count).toBe(3);
+
+            // Restore 'Jan Feb' back to Total before reload check
+            storeA.savePreset({
+                dataMode     : 'total',
+                filters      : {},
+                name         : 'Jan Feb',
+                sortDirection: 'DESC',
+                sortProperty : 'totalContributions'
+            });
+
+            // Third distinct colliding name allocates deterministic '-3' suffix
+            const underscorePreset = storeA.savePreset({
+                dataMode     : 'commits',
+                filters      : {},
+                name         : 'Jan_Feb',
+                sortDirection: 'DESC',
+                sortProperty : 'totalCommits'
+            });
+            expect(underscorePreset.id).toBe('jan-feb-3');
+            expect(storeA.count).toBe(4)
+        } finally {
+            storeA.destroy()
+        }
+
+        // Reload into a brand-new SavedViews instance sharing backing storage -> all 4 survive intact
+        const storeB = Neo.create(SavedViewsStore, {storageAdapter: storage});
+
+        try {
+            expect(await storeB.loadFromStorage()).toBe(true);
+            expect(storeB.count).toBe(4);
+            expect(storeB.getPreset('jan-feb')?.name).toBe('Jan Feb');
+            expect(storeB.getPreset('jan-feb')?.dataMode).toBe('total');
+            expect(storeB.getPreset('other')?.name).toBe('Other');
+            expect(storeB.getPreset('jan-feb-2')?.name).toBe('Jan-Feb');
+            expect(storeB.getPreset('jan-feb-2')?.dataMode).toBe('private');
+            expect(storeB.getPreset('jan-feb-3')?.name).toBe('Jan_Feb');
+            expect(storeB.getPreset('jan-feb-3')?.dataMode).toBe('commits')
+        } finally {
+            storeB.destroy()
+        }
+    });
+
+    test('changing grid sort field or direction clears active preset pressed state and restores cleanly on snapshot match or reapply', () => {
+        const harness = createHomeControllerHarness();
+
+        const getPresetPressed = id => {
+            const row = harness.refs['saved-presets-list'].items.find(item => item.items?.[0]?.presetId === id);
+
+            return row?.items?.[0]?.pressed
+        };
+
+        try {
+            // Switch to Private descending (us-user leads de-user) and save preset
+            harness.controller.onDataModeChange({component: {dataMode: 'private'}, value: true});
+            harness.refs['preset-name-field'].value = 'Private Leaders';
+            harness.controller.onSavePresetClick();
+
+            expect(harness.controller.activePresetId).toBe('private-leaders');
+            expect(getPresetPressed('private-leaders')).toBe(true);
+            expect(harness.contributors.getAt(0).login).toBe('us-user');
+            expect(harness.contributors.getAt(1).login).toBe('de-user');
+
+            // Switch to Total then reapply Private Leaders -> preset stays active and pressed
+            harness.controller.onDataModeChange({component: {dataMode: 'total'}, value: true});
+            expect(harness.controller.activePresetId).toBeNull();
+            expect(getPresetPressed('private-leaders')).toBe(false);
+
+            harness.controller.applyPreset('private-leaders');
+            expect(harness.controller.activePresetId).toBe('private-leaders');
+            expect(getPresetPressed('private-leaders')).toBe(true);
+            expect(harness.contributors.getAt(0).login).toBe('us-user');
+
+            // Sort User column ascending via GridContainer#onSortColumn -> rows reverse AND preset pressed clears
+            harness.grid.onSortColumn({direction: 'ASC', property: 'login'});
+            expect(harness.contributors.getAt(0).login).toBe('de-user');
+            expect(harness.contributors.getAt(1).login).toBe('us-user');
+            expect(harness.controller.activePresetId).toBeNull();
+            expect(getPresetPressed('private-leaders')).toBe(false);
+
+            // Reapply preset -> restores Private DESC row order AND pressed=true
+            harness.controller.applyPreset('private-leaders');
+            expect(harness.contributors.getAt(0).login).toBe('us-user');
+            expect(harness.controller.activePresetId).toBe('private-leaders');
+            expect(getPresetPressed('private-leaders')).toBe(true);
+
+            // Direct sorter direction mutation on same column -> rows reverse AND pressed clears
+            harness.contributors.sorters[0].direction = 'ASC';
+            expect(harness.contributors.getAt(0).login).toBe('de-user');
+            expect(harness.controller.activePresetId).toBeNull();
+            expect(getPresetPressed('private-leaders')).toBe(false);
+
+            // Manually restoring exact snapshot via column sort re-highlights the matching preset
+            harness.grid.onSortColumn({direction: 'DESC', property: 'totalPrivateContributions'});
+            expect(harness.contributors.getAt(0).login).toBe('us-user');
+            expect(harness.controller.activePresetId).toBe('private-leaders');
+            expect(getPresetPressed('private-leaders')).toBe(true);
+
+            // Clearing sorters completely cannot falsely match a preset
+            harness.contributors.sorters = [];
+            expect(harness.controller.activePresetId).toBeNull();
+            expect(getPresetPressed('private-leaders')).toBe(false)
+        } finally {
+            harness.cleanup()
+        }
+    });
 });

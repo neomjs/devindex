@@ -252,5 +252,195 @@ test.describe('DevIndex Watchlist & Saved Filter Presets', () => {
         await expect(page.locator('.devindex-preset-apply-button', {hasText: 'Private Watchlist'})).toBeVisible();
 
         expect(errors).toEqual([])
+    });
+
+    test('preserves colliding slug preset names across export/import and reload while keeping repeat imports and same-name updates idempotent', async ({page}) => {
+        const errors = [];
+
+        page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+        page.on('console', msg => {
+            if (msg.type() === 'error') {
+                errors.push(`console.error: ${msg.text()}`)
+            }
+        });
+
+        await page.setViewportSize({width: 1600, height: 960});
+        await page.goto('/apps/devindex/');
+        await waitForGridReady(page);
+
+        await page.evaluate(() => {
+            window.localStorage.removeItem('devindexSavedViews')
+        });
+        await page.reload();
+        await waitForGridReady(page);
+
+        await page.getByRole('button', {name: 'Toggle Search & Settings panel'}).click();
+
+        const presetInput  = page.locator('.devindex-preset-name-field input'),
+              saveBtn      = page.locator('.devindex-save-view-button'),
+              applyButtons = page.locator('.devindex-preset-apply-button');
+
+        // 1. Save 'Jan-Feb' in Private, export unchanged JSON, then delete it
+        await page.locator('.devindex-controls-container .neo-radiofield', {hasText: 'Private Contributions'}).click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Private Contributions:', {timeout: 10000});
+
+        await presetInput.fill('Jan-Feb');
+        await saveBtn.click();
+        await expect(applyButtons.filter({hasText: /^Jan-Feb$/})).toBeVisible();
+
+        await page.locator('.devindex-views-io-button', {hasText: 'Export'}).click();
+        const jsonTextarea = page.locator('.devindex-views-json-field textarea');
+        await expect(jsonTextarea).toBeVisible();
+        const exportedJson = await jsonTextarea.inputValue();
+
+        await page.locator('.devindex-preset-delete-button').first().click();
+        await expect(page.locator('.devindex-saved-presets-empty')).toBeVisible();
+        await page.locator('.devindex-views-json-close').click();
+
+        // 2. Switch to Total Contributions and save 'Jan Feb' (colliding slug 'jan-feb') and 'Other'
+        await page.locator('.devindex-controls-container .neo-radiofield', {hasText: 'Total Contributions'}).click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Total Contributions:', {timeout: 10000});
+
+        await presetInput.fill('Jan Feb');
+        await saveBtn.click();
+        await presetInput.fill('Other');
+        await saveBtn.click();
+
+        await expect(applyButtons).toHaveCount(2);
+        await expect(applyButtons.filter({hasText: /^Jan Feb$/})).toBeVisible();
+        await expect(applyButtons.filter({hasText: /^Other$/})).toBeVisible();
+
+        // 3. Import unchanged exported JSON -> all three presets survive with distinct IDs
+        await page.locator('.devindex-views-io-button', {hasText: 'Import'}).click();
+        await expect(jsonTextarea).toBeVisible();
+        await jsonTextarea.fill(exportedJson);
+        await page.locator('.devindex-views-json-apply').click();
+
+        await expect(applyButtons).toHaveCount(3);
+        await expect(applyButtons.filter({hasText: /^Jan Feb$/})).toBeVisible();
+        await expect(applyButtons.filter({hasText: /^Other$/})).toBeVisible();
+        await expect(applyButtons.filter({hasText: /^Jan-Feb$/})).toBeVisible();
+
+        // 4. Control: repeating exact same JSON import twice creates zero duplicates
+        await page.locator('.devindex-views-io-button', {hasText: 'Import'}).click();
+        await expect(jsonTextarea).toBeVisible();
+        await jsonTextarea.fill(exportedJson);
+        await page.locator('.devindex-views-json-apply').click();
+
+        await expect(applyButtons).toHaveCount(3);
+
+        // 5. Control: same-name preset update overwrites cleanly without duplicating
+        await page.locator('.devindex-controls-container .neo-radiofield', {hasText: 'Public Contributions'}).click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Public Contributions:', {timeout: 10000});
+        await presetInput.fill('Other');
+        await saveBtn.click();
+        await expect(applyButtons).toHaveCount(3);
+
+        // 6. Reload and confirm all three presets survive in DOM and localStorage with distinct data modes
+        await page.reload();
+        await waitForGridReady(page);
+        await page.getByRole('button', {name: 'Toggle Search & Settings panel'}).click();
+
+        await expect(applyButtons).toHaveCount(3, {timeout: 10000});
+        await expect(applyButtons.filter({hasText: /^Jan Feb$/})).toBeVisible();
+        await expect(applyButtons.filter({hasText: /^Other$/})).toBeVisible();
+        await expect(applyButtons.filter({hasText: /^Jan-Feb$/})).toBeVisible();
+
+        const storedPresets = await page.evaluate(() => JSON.parse(window.localStorage.getItem('devindexSavedViews') || '{}').presets || []);
+        expect(storedPresets.map(p => p.name).sort()).toEqual(['Jan Feb', 'Jan-Feb', 'Other']);
+        expect(new Set(storedPresets.map(p => p.id)).size).toBe(3);
+
+        await applyButtons.filter({hasText: /^Jan-Feb$/}).click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Private Contributions:', {timeout: 10000});
+
+        await applyButtons.filter({hasText: /^Jan Feb$/}).click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Total Contributions:', {timeout: 10000});
+
+        await applyButtons.filter({hasText: /^Other$/}).click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Public Contributions:', {timeout: 10000});
+
+        expect(errors).toEqual([])
+    });
+
+    test('changing grid sort column or direction clears preset aria-pressed and restores cleanly on reapply or matching sort', async ({page}) => {
+        const errors = [];
+
+        page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+        page.on('console', msg => {
+            if (msg.type() === 'error') {
+                errors.push(`console.error: ${msg.text()}`)
+            }
+        });
+
+        await page.setViewportSize({width: 1600, height: 960});
+        await page.goto('/apps/devindex/');
+        await waitForGridReady(page);
+
+        await page.evaluate(() => {
+            window.localStorage.removeItem('devindexSavedViews')
+        });
+        await page.reload();
+        await waitForGridReady(page);
+
+        await page.getByRole('button', {name: 'Toggle Search & Settings panel'}).click();
+
+        // 1. Switch to Private Contributions (descending) and save a preset
+        await page.locator('.devindex-controls-container .neo-radiofield', {hasText: 'Private Contributions'}).click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Private Contributions:', {timeout: 10000});
+
+        await page.locator('.devindex-preset-name-field input').fill('Private Descending');
+        await page.locator('.devindex-save-view-button').click();
+
+        const presetBtn  = page.locator('.devindex-preset-apply-button', {hasText: /^Private Descending$/}),
+              userHeader = page.getByRole('columnheader', {name: 'User', exact: true}),
+              totalHdr   = page.getByRole('columnheader', {name: 'Total', exact: true});
+
+        await expect(presetBtn).toHaveAttribute('aria-pressed', 'true');
+
+        // 2. Switch away to Total then reapply Private Descending preset
+        await page.locator('.devindex-controls-container .neo-radiofield', {hasText: 'Total Contributions'}).click();
+        await expect(presetBtn).toHaveAttribute('aria-pressed', 'false');
+
+        await presetBtn.click();
+        await expect(page.locator('.devindex-status-toolbar')).toContainText('Private Contributions:', {timeout: 10000});
+        await expect(presetBtn).toHaveAttribute('aria-pressed', 'true');
+
+        const privateDescRows = await getVisibleRowLogins(page);
+        expect(privateDescRows.length).toBeGreaterThan(2);
+
+        // 3. Click User column twice to sort ascending -> rows reverse AND preset aria-pressed becomes false
+        await userHeader.click();
+        await expect(userHeader).toHaveAttribute('aria-sort', 'descending');
+        await expect(presetBtn).toHaveAttribute('aria-pressed', 'false');
+
+        const userDescRows = await getVisibleRowLogins(page);
+        expect(userDescRows[0]).not.toEqual(privateDescRows[0]);
+
+        await userHeader.click();
+        await expect(userHeader).toHaveAttribute('aria-sort', 'ascending');
+        await expect(presetBtn).toHaveAttribute('aria-pressed', 'false');
+
+        await expect.poll(async () => (await getVisibleRowLogins(page))[0]).not.toEqual(userDescRows[0]);
+        const userAscRows = await getVisibleRowLogins(page);
+        expect(userAscRows[0].localeCompare(userAscRows[1])).toBeLessThanOrEqual(0);
+        expect(userAscRows[0]).not.toEqual(privateDescRows[0]);
+
+        // 4. Reapplying preset restores Private Descending rows AND aria-pressed="true"
+        await presetBtn.click();
+        await expect(presetBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(totalHdr).toHaveAttribute('aria-sort', 'descending');
+        await expect.poll(() => getVisibleRowLogins(page)).toEqual(privateDescRows);
+
+        // 5. Flipping direction on the same Total column clears aria-pressed, and restoring DESC re-highlights it
+        await totalHdr.click();
+        await expect(totalHdr).toHaveAttribute('aria-sort', 'ascending');
+        await expect(presetBtn).toHaveAttribute('aria-pressed', 'false');
+
+        await totalHdr.click();
+        await expect(totalHdr).toHaveAttribute('aria-sort', 'descending');
+        await expect(presetBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect.poll(() => getVisibleRowLogins(page)).toEqual(privateDescRows);
+
+        expect(errors).toEqual([])
     })
 });

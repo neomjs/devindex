@@ -101,6 +101,7 @@
 
             .devindex-save-view-button {
                 box-sizing: border-box;
+                margin    : 0;
                 width     : 100%;
             }
 
@@ -124,6 +125,7 @@
 
                     .devindex-preset-apply-button {
                         justify-content: flex-start;
+                        margin         : 0;
                         min-width      : 0;
                         padding        : 4px 6px;
 
@@ -145,6 +147,7 @@
                     }
 
                     .devindex-preset-delete-button {
+                        margin   : 0;
                         min-width: 28px;
                         padding  : 4px 6px;
                     }
@@ -156,6 +159,7 @@
                 overflow: visible;
 
                 .devindex-views-io-button {
+                    margin   : 0;
                     min-width: 0;
                 }
             }
@@ -173,6 +177,10 @@
 
                 .devindex-views-json-buttons {
                     gap: 0.35em;
+
+                    .neo-button {
+                        margin: 0;
+                    }
                 }
             }
 

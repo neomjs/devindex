@@ -274,4 +274,50 @@ test.describe('DevIndex dataMode sync (StatusToolbar + Sparkline usePulse bindin
             store.destroy()
         }
     });
+
+    test('StatusToolbar surfaces the newer-dataset reload notice strictly for the flagged window', () => {
+        const
+            previousConfig = Neo.config.dataUpdateWindows,
+            previousWorker = Neo.currentWorker,
+            listeners      = [];
+
+        try {
+            Neo.currentWorker = {
+                ...previousWorker,
+                insertThemeFiles() {},
+                on(event, fn, scope) {
+                    listeners.push({event, fn, scope})
+                },
+                un(event, fn, scope) {
+                    const idx = listeners.findIndex(item => item.event === event && item.fn === fn && item.scope === scope);
+
+                    idx >= 0 && listeners.splice(idx, 1)
+                }
+            };
+            Neo.config.dataUpdateWindows = {'win-1': 'https://example.test/devindex/apps/devindex/resources/data/users.jsonl'};
+
+            const
+                toolbarA = Neo.create(StatusToolbar, {appName, windowId: 'win-1'}),
+                toolbarB = Neo.create(StatusToolbar, {appName, windowId: 'win-2'}),
+                noticeA  = toolbarA.getReference('data-update-notice'),
+                buttonA  = toolbarA.getReference('data-update-button'),
+                buttonB  = toolbarB.getReference('data-update-button');
+
+            expect(noticeA.vdom.role).toBe('status');
+            expect(noticeA.vdom['aria-live']).toBe('polite');
+            expect(buttonA.hidden).toBe(false);
+            expect(buttonB.hidden).toBe(true);
+
+            Neo.config.dataUpdateWindows['win-2'] = true;
+            listeners.forEach(({fn, scope}) => fn.call(scope, {dataUpdateWindows: Neo.config.dataUpdateWindows}));
+            expect(buttonB.hidden).toBe(false);
+
+            toolbarA.destroy();
+            toolbarB.destroy();
+            expect(listeners).toHaveLength(0)
+        } finally {
+            Neo.currentWorker            = previousWorker;
+            Neo.config.dataUpdateWindows = previousConfig
+        }
+    });
 });

@@ -245,6 +245,26 @@ async function waitForShellInstalled(page) {
 }
 
 /**
+ * @summary Waits until the worker's dedicated data cache holds a verified `users.jsonl` snapshot.
+ * @param {import('@playwright/test').Page} page
+ */
+async function waitForDataCached(page) {
+    await page.waitForFunction(async () => {
+        for (const name of await caches.keys()) {
+            if (name.startsWith('devindex-data-')) {
+                const keys = await (await caches.open(name)).keys();
+
+                if (keys.some(key => key.url.endsWith('/resources/data/users.jsonl'))) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }, null, {timeout: 30000})
+}
+
+/**
  * @summary Reads the worker's registration, stored shell and cache keys in the page.
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<Object>}
@@ -254,15 +274,25 @@ async function inspectShell(page) {
     for (let attempt = 0; ; attempt++) {
         try {
             return await page.evaluate(async () => {
-                const registrations = await navigator.serviceWorker.getRegistrations();
+                const registrations     = await navigator.serviceWorker.getRegistrations(),
+                      cacheNames        = await caches.keys(),
+                      cacheEntries      = [],
+                      shellCacheEntries = [],
+                      dataCacheEntries  = [];
+
                 let storedShell = null;
-                const cacheEntries = [];
 
-                for (const name of await caches.keys()) {
-                    const cache = await caches.open(name);
-                    const keys  = await cache.keys();
+                for (const name of cacheNames) {
+                    const cache = await caches.open(name),
+                          urls  = (await cache.keys()).map(key => key.url);
 
-                    cacheEntries.push(...keys.map(key => key.url));
+                    cacheEntries.push(...urls);
+
+                    if (name.startsWith('devindex-data-')) {
+                        dataCacheEntries.push(...urls)
+                    } else {
+                        shellCacheEntries.push(...urls)
+                    }
 
                     const match = await cache.match(location.origin + location.pathname, {ignoreSearch: true});
 
@@ -276,12 +306,15 @@ async function inspectShell(page) {
 
                 return {
                     cacheEntries,
+                    cacheNames,
                     controller: navigator.serviceWorker.controller?.scriptURL,
+                    dataCacheEntries,
                     registrations: registrations.map(registration => ({
-                        active: registration.active?.scriptURL,
-                        scope : registration.scope,
+                        active : registration.active?.scriptURL,
+                        scope  : registration.scope,
                         waiting: registration.waiting?.scriptURL
                     })),
+                    shellCacheEntries,
                     storedShell
                 }
             })
@@ -314,7 +347,7 @@ async function fetchScriptInfo(page, url) {
 
 /**
  * @summary Asserts the shell invariants on a warmed page: mount scope, build-keyed worker, JavaScript MIME, stored
- * HTML shell, build identity and no index data in any cache.
+ * HTML shell, build identity, no index data in the shell cache, and only `users.jsonl` in the dedicated data cache.
  */
 async function expectWarmShell(page, {origin, mount, buildId, requests, errors}) {
     const shell = await inspectShell(page);
@@ -325,8 +358,9 @@ async function expectWarmShell(page, {origin, mount, buildId, requests, errors})
     expect(shell.controller).toBe(`${origin}${mount}serviceworker.js?buildId=${buildId}`);
     expect(shell.storedShell).toEqual({status: 200, type: 'text/html'});
 
-    // Index data never enters any CacheStorage entry
-    expect(shell.cacheEntries.filter(url => url.includes('/resources/data/'))).toEqual([]);
+    // Index data never enters the build-keyed shell cache; the data cache holds only users.jsonl
+    expect(shell.shellCacheEntries.filter(url => url.includes('/resources/data/'))).toEqual([]);
+    expect(shell.dataCacheEntries.every(url => url.endsWith('/resources/data/users.jsonl'))).toBe(true);
 
     const script = await fetchScriptInfo(page, `${origin}${mount}serviceworker.js`);
 
@@ -741,7 +775,8 @@ test.describe('assembled offline bookmark after a browser restart', () => {
             const afterB = await inspectShell(page);
 
             expect(afterB.registrations[0].active).toBe(`${origin}/devindex/serviceworker.js?buildId=${buildB}`);
-            expect(afterB.cacheEntries.some(url => url.includes('/resources/data/'))).toBe(false);
+            expect(afterB.shellCacheEntries.some(url => url.includes('/resources/data/'))).toBe(false);
+            expect(afterB.cacheNames.some(name => name.startsWith('devindex-data-v1:'))).toBe(true);
 
             await context.close();
             context = null;
@@ -770,6 +805,342 @@ test.describe('assembled offline bookmark after a browser restart', () => {
             for (const dir of [outA, outB, profile]) {
                 fs.rmSync(dir, {recursive: true, force: true})
             }
+        }
+    });
+
+    test('offline relaunch after one visit loads the full dataset directly from the worker data cache', async () => {
+        const
+            out     = tempDir('devindex-offline-data-site-'),
+            profile = tempDir('devindex-offline-data-profile-'),
+            server  = await serveSite(out, '/devindex/'),
+            port    = server.address().port,
+            origin  = `http://127.0.0.1:${port}`,
+            errors  = [];
+
+        let context = await launchProfile(profile);
+
+        try {
+            assemble(out);
+
+            let page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await waitForShellInstalled(page);
+            await waitForDataCached(page);
+            await expectWarmShell(page, {buildId, errors, mount: '/devindex/', origin, requests: server.requests});
+
+            const requestsAtStop = server.requests.length;
+
+            await context.close();
+            context = null;
+            await new Promise(resolve => server.close(resolve));
+
+            // Relaunch completely offline with zero Playwright data stubs: full dataset comes from dataCacheName
+            context = await launchProfile(profile);
+            page    = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+
+            const rowsText = await page.locator('.neo-grid-row').allInnerTexts();
+
+            expect(rowsText.join('\n')).toContain('alice');
+            expect(rowsText.join('\n')).toContain('bob');
+            expect(server.requests.length).toBe(requestsAtStop);
+            expect(errors).toEqual([])
+        } finally {
+            context && await context.close().catch(() => {});
+            server.listening && await new Promise(resolve => server.close(resolve));
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
+        }
+    });
+
+    test('next-day dataset change serves cached v1 immediately, shows reload notice, and loads v2 on click', async () => {
+        const
+            out     = tempDir('devindex-swr-site-'),
+            profile = tempDir('devindex-swr-profile-'),
+            usersV2 = [
+                {l: 'carol', n: 'Carol', tc: 300, cy: [30], y: [300], py: [], fy: 2026},
+                {l: 'dave',  n: 'Dave',  tc: 200, cy: [20], y: [200], py: [], fy: 2026},
+                {l: 'eve',   n: 'Eve',   tc: 100, cy: [10], y: [100], py: [], fy: 2026}
+            ],
+            dataV2  = usersV2.map(user => JSON.stringify(user)).join('\n') + '\n',
+            errors  = [];
+
+        let activeData = {body: DATA, delayMs: 0, etag: '"v1"'},
+            v2Fetches  = 0;
+
+        assemble(out);
+
+        const server = http.createServer((req, res) => {
+            const
+                url      = new URL(req.url, 'http://127.0.0.1'),
+                mount    = '/devindex/',
+                relative = url.pathname.startsWith(mount) ? url.pathname.slice(mount.length) : null;
+
+            if (relative === null) {
+                res.writeHead(404, {'Cache-Control': 'no-store'});
+                res.end();
+                return
+            }
+
+            if (relative === 'apps/devindex/resources/data/users.jsonl') {
+                if (activeData.etag === '"v2"') {
+                    v2Fetches++
+                }
+
+                if (req.headers['if-none-match'] === activeData.etag) {
+                    res.writeHead(304, {'Cache-Control': 'no-store', ETag: activeData.etag});
+                    res.end();
+                    return
+                }
+
+                const send = () => {
+                    res.writeHead(200, {
+                        'Cache-Control' : 'no-store',
+                        'Content-Length': String(Buffer.byteLength(activeData.body)),
+                        'Content-Type'  : 'application/json',
+                        ETag            : activeData.etag
+                    });
+                    res.end(activeData.body)
+                };
+
+                activeData.delayMs > 0 ? setTimeout(send, activeData.delayMs) : send();
+                return
+            }
+
+            let target = path.join(out, relative || 'index.html');
+
+            if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+                target = path.join(target, 'index.html')
+            }
+
+            if (!fs.existsSync(target)) {
+                res.writeHead(404, {'Cache-Control': 'no-store'});
+                res.end();
+                return
+            }
+
+            res.writeHead(200, {
+                'Cache-Control': 'no-store',
+                'Content-Type' : MIME[path.extname(target)] || 'application/octet-stream'
+            });
+            fs.createReadStream(target).pipe(res)
+        });
+
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+
+        const
+            port   = server.address().port,
+            origin = `http://127.0.0.1:${port}`;
+
+        let context = await launchProfile(profile);
+
+        try {
+            let page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
+
+            // Day 1: warm shell + v1 dataset
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await waitForShellInstalled(page);
+            await waitForDataCached(page);
+            await expect(page.locator('.devindex-data-update-button')).toBeHidden();
+
+            await context.close();
+            context = null;
+
+            // Day 2: dataset swapped to v2 behind a deliberate 1200ms transfer delay
+            activeData = {body: dataV2, delayMs: 1200, etag: '"v2"'};
+
+            context = await launchProfile(profile);
+            await context.addInitScript(() => {
+                window.__devindexDataUpdates = [];
+                window.addEventListener('devindex-data-updated', event => {
+                    window.__devindexDataUpdates.push(event.detail)
+                })
+            });
+
+            page = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+
+            // Cached v1 stands immediately while v2 is still downloading in the background
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 15000});
+            expect((await page.locator('.neo-grid-row').allInnerTexts()).join('\n')).toContain('alice');
+
+            // Once background revalidation completes, the reload notice appears and the custom event fired
+            const reloadBtn = page.locator('.devindex-data-update-button');
+
+            await expect(reloadBtn).toBeVisible({timeout: 15000});
+            await expect(reloadBtn).toContainText('Newer index ready');
+            expect(v2Fetches).toBeGreaterThan(0);
+            expect(await page.evaluate(() => window.__devindexDataUpdates.length)).toBeGreaterThan(0);
+
+            // Clicking the notice reloads cleanly into v2 with the notice cleared
+            await Promise.all([
+                page.waitForNavigation({waitUntil: 'load', timeout: 30000}),
+                reloadBtn.click()
+            ]);
+
+            await expect(page.locator('.neo-grid-row')).toHaveCount(3, {timeout: 30000});
+
+            const v2Text = (await page.locator('.neo-grid-row').allInnerTexts()).join('\n');
+
+            expect(v2Text).toContain('carol');
+            expect(v2Text).toContain('dave');
+            expect(v2Text).toContain('eve');
+            await expect(page.locator('.devindex-data-update-button')).toBeHidden();
+            expect(errors).toEqual([])
+        } finally {
+            context && await context.close().catch(() => {});
+            server.listening && await new Promise(resolve => server.close(resolve));
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
+        }
+    });
+
+    test('truncated or aborted v2 download preserves cached v1 intact and stays silent', async () => {
+        const
+            out     = tempDir('devindex-broken-site-'),
+            profile = tempDir('devindex-broken-profile-'),
+            errors  = [];
+
+        let mode          = 'v1',
+            brokenAttempt = 0;
+
+        assemble(out);
+
+        const server = http.createServer((req, res) => {
+            const
+                url      = new URL(req.url, 'http://127.0.0.1'),
+                mount    = '/devindex/',
+                relative = url.pathname.startsWith(mount) ? url.pathname.slice(mount.length) : null;
+
+            if (relative === null) {
+                res.writeHead(404, {'Cache-Control': 'no-store'});
+                res.end();
+                return
+            }
+
+            if (relative === 'apps/devindex/resources/data/users.jsonl') {
+                if (mode === 'v1') {
+                    res.writeHead(200, {
+                        'Cache-Control' : 'no-store',
+                        'Content-Length': String(Buffer.byteLength(DATA)),
+                        'Content-Type'  : 'application/json',
+                        ETag            : '"v1"'
+                    });
+                    res.end(DATA);
+                    return
+                }
+
+                brokenAttempt++;
+
+                if (mode === 'truncated-json') {
+                    const broken = '{"l":"carol","tc":999}\n{"l":"trunc';
+
+                    res.writeHead(200, {
+                        'Cache-Control': 'no-store',
+                        'Content-Type' : 'application/json',
+                        ETag           : '"v2-broken"'
+                    });
+                    res.end(broken);
+                    return
+                }
+
+                // Aborted fixed-length stream: declares 500 bytes, writes 25 bytes, destroys socket
+                res.writeHead(200, {
+                    'Cache-Control' : 'no-store',
+                    'Content-Length': '500',
+                    'Content-Type'  : 'application/json',
+                    ETag            : '"v2-abort"'
+                });
+                res.write('{"l":"carol","tc":999}\n');
+                setTimeout(() => res.destroy(), 20);
+                return
+            }
+
+            let target = path.join(out, relative || 'index.html');
+
+            if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+                target = path.join(target, 'index.html')
+            }
+
+            if (!fs.existsSync(target)) {
+                res.writeHead(404, {'Cache-Control': 'no-store'});
+                res.end();
+                return
+            }
+
+            res.writeHead(200, {
+                'Cache-Control': 'no-store',
+                'Content-Type' : MIME[path.extname(target)] || 'application/octet-stream'
+            });
+            fs.createReadStream(target).pipe(res)
+        });
+
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+
+        const
+            port   = server.address().port,
+            origin = `http://127.0.0.1:${port}`;
+
+        let context = await launchProfile(profile);
+
+        try {
+            let page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
+
+            // Warm complete v1
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await waitForShellInstalled(page);
+            await waitForDataCached(page);
+
+            // Revisit against mid-line truncated 200 and then against aborted stream
+            for (const nextMode of ['truncated-json', 'aborted-stream']) {
+                const before = brokenAttempt;
+
+                mode = nextMode;
+                await page.goto(`${origin}/devindex/`, {waitUntil: 'load', timeout: 30000});
+                await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+                await expect.poll(() => brokenAttempt, {timeout: 15000}).toBeGreaterThan(before);
+                await page.waitForTimeout(400);
+                await expect(page.locator('.devindex-data-update-button')).toBeHidden()
+            }
+
+            // Go completely offline: v1 must survive intact and still render both complete rows
+            await context.close();
+            context = null;
+            await new Promise(resolve => server.close(resolve));
+
+            context = await launchProfile(profile);
+            page    = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+
+            const rowsText = (await page.locator('.neo-grid-row').allInnerTexts()).join('\n');
+
+            expect(rowsText).toContain('alice');
+            expect(rowsText).toContain('bob');
+            expect(rowsText).not.toContain('carol');
+            expect(errors.filter(message => !message.includes('ERR_CONTENT_LENGTH_MISMATCH'))).toEqual([])
+        } finally {
+            context && await context.close().catch(() => {});
+            server.listening && await new Promise(resolve => server.close(resolve));
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
         }
     });
 });

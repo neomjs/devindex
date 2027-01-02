@@ -12,7 +12,10 @@ import ServiceBase from './node_modules/neo.mjs/src/worker/ServiceBase.mjs';
  * - production build and root image requests answer from that same cache, so a shell never mixes files of two builds;
  * - the mount document and production `neo-config.json` refresh online with the cached complete build as the offline
  *   fallback, so an online visit discovers a new build while a failed install never overwrites the active build;
- * - index data under `/resources/data/` is always network-only and never stored in any cache;
+ * - `users.jsonl` under the mount uses a dedicated `dataCacheName` (separate from the build-keyed shell cache):
+ *   a cached complete snapshot answers immediately while a background revalidation refreshes it, commits only after
+ *   the entire body arrives intact, and notifies window clients when the dataset changed;
+ * - other `/resources/data/*` files (such as `manifest.json` or `threshold.json`) stay network-only;
  * - `cachePaths` and `networkFirstPaths` stay empty, so no unmatched request is dynamically cached under the mount;
  * - `install` precaches the assembler's shell manifest and activates only after every file succeeded.
  *
@@ -28,6 +31,13 @@ class ServiceWorker extends ServiceBase {
          * @protected
          */
         className: 'Neo.ServiceWorker',
+        /**
+         * @summary Scope-qualified CacheStorage name for the last complete `users.jsonl` snapshot, kept separate from
+         * the build-keyed shell cache so shell upgrades and failed installs never delete cached index data.
+         * @member {String} dataCacheName_='devindex-data-v1'
+         * @reactive
+         */
+        dataCacheName_: 'devindex-data-v1',
         /**
          * @summary The shell manifest the assembler writes at the project mount, beside this worker.
          * @member {String} shellManifestPath='devindex-shell.json'
@@ -54,8 +64,8 @@ class ServiceWorker extends ServiceBase {
     cachePaths = []
     /**
      * @summary Disabled: `ServiceBase#onFetch` treats its network-first list as network-first with a cache fallback
-     * and stores every `200 OK` in this cache. Index data must stay out of shell `CacheStorage` entirely, so
-     * {@link #onFetch} answers `/resources/data/` network-only before any `ServiceBase` route runs.
+     * and stores every `200 OK` in the shell cache. {@link #onFetch} routes `users.jsonl` to `dataCacheName` and
+     * keeps every other `/resources/data/*` request network-only before any `ServiceBase` route runs.
      * @member {String[]} networkFirstPaths=[]
      */
     networkFirstPaths = []
@@ -64,6 +74,19 @@ class ServiceWorker extends ServiceBase {
      * @protected
      */
     workerId = 'service'
+
+    /**
+     * @summary Qualifies `dataCacheName` with this registration's scope path so sibling mounts on the same origin
+     * keep isolated data caches and shell {@link #cleanUpCaches} never deletes cached index data.
+     * @param {String} value
+     * @returns {String}
+     * @protected
+     */
+    beforeGetDataCacheName(value) {
+        const {scope} = globalThis.registration || {};
+
+        return `${value}:${scope ? new URL(scope).pathname : ''}`
+    }
 
     /**
      * @summary The mount URL this registration's scope covers, with its trailing slash.
@@ -150,6 +173,25 @@ class ServiceWorker extends ServiceBase {
     }
 
     /**
+     * @summary Whether a request is a same-mount GET for `users.jsonl`, handled by the dedicated data cache.
+     * @param {Request} request
+     * @returns {Boolean}
+     */
+    isUsersDataRequest(request) {
+        if (request.method !== 'GET') {
+            return false
+        }
+
+        const
+            url   = new URL(request.url),
+            mount = this.getMountUrl();
+
+        return url.origin === mount.origin
+            && url.pathname.startsWith(mount.pathname)
+            && url.pathname.endsWith('/resources/data/users.jsonl')
+    }
+
+    /**
      * @summary Whether a request is for a shell asset this build precached: the production build files or the root
      * images its theme CSS references. Index data never matches, so it is never served from the shell cache.
      * @param {Request} request
@@ -188,6 +230,11 @@ class ServiceWorker extends ServiceBase {
 
         if (this.isConfigRequest(request)) {
             event.respondWith(this.respondShellConfig(request));
+            return
+        }
+
+        if (this.isUsersDataRequest(request)) {
+            event.respondWith(this.respondUsersData(event));
             return
         }
 
@@ -267,6 +314,197 @@ class ServiceWorker extends ServiceBase {
         } catch {}
 
         return fetch(request)
+    }
+
+    /**
+     * @summary Stale-while-revalidate handler for `users.jsonl` backed by `dataCacheName`: serves the last complete
+     * snapshot immediately on hit while refreshing in the background, or streams live on miss and commits only a
+     * verified complete body.
+     * @param {FetchEvent} event
+     * @returns {Promise<Response>}
+     */
+    async respondUsersData(event) {
+        const
+            {request} = event,
+            url       = new URL(request.url),
+            cacheKey  = `${url.origin}${url.pathname}`;
+
+        let cache, cached;
+
+        try {
+            cache  = await caches.open(this.dataCacheName);
+            cached = await cache.match(cacheKey)
+        } catch {}
+
+        if (cached) {
+            const refresh = this.refreshUsersData(cacheKey, {
+                etag        : cached.headers.get('etag'),
+                lastModified: cached.headers.get('last-modified')
+            });
+
+            event.waitUntil?.(refresh);
+            return cached
+        }
+
+        const response = await fetch(request);
+
+        if (cache && response?.ok && response.status === 200) {
+            const
+                clone  = response.clone(),
+                commit = (async () => {
+                    const entry = await this.verifyUsersResponse(clone);
+
+                    entry && await cache.put(cacheKey, entry.response).catch(() => {})
+                })();
+
+            event.waitUntil?.(commit)
+        }
+
+        return response
+    }
+
+    /**
+     * @summary Revalidates `users.jsonl` in the background, commits only a verified complete snapshot, and notifies
+     * controlled window clients when the dataset changed.
+     * @param {String}      cacheKey
+     * @param {Object}      [validators={}]
+     * @param {String|null} [validators.etag]
+     * @param {String|null} [validators.lastModified]
+     * @returns {Promise<Boolean>}
+     * @protected
+     */
+    async refreshUsersData(cacheKey, {etag, lastModified}={}) {
+        try {
+            const headers = new Headers();
+
+            etag ? headers.set('if-none-match', etag) : lastModified && headers.set('if-modified-since', lastModified);
+
+            const response = await fetch(cacheKey, {cache: 'no-cache', headers});
+
+            if (response.status === 304) {
+                return false
+            }
+
+            const entry = await this.verifyUsersResponse(response);
+
+            if (!entry) {
+                return false
+            }
+
+            const
+                cache    = await caches.open(this.dataCacheName),
+                nextEtag = response.headers.get('etag');
+
+            if (etag && nextEtag && etag === nextEtag) {
+                return false
+            }
+
+            const
+                previous      = await cache.match(cacheKey),
+                previousBytes = previous ? new Uint8Array(await previous.arrayBuffer()) : null;
+
+            let same = Boolean(previousBytes && previousBytes.byteLength === entry.bytes.byteLength);
+
+            for (let i = 0; same && i < entry.bytes.byteLength; i++) {
+                same = previousBytes[i] === entry.bytes[i]
+            }
+
+            if (same) {
+                nextEtag && nextEtag !== etag && await cache.put(cacheKey, entry.response);
+                return false
+            }
+
+            await cache.put(cacheKey, entry.response);
+
+            for (const client of await globalThis.clients?.matchAll?.({type: 'window'}) || []) {
+                client.postMessage({
+                    action     : 'devindexDataUpdated',
+                    destination: 'main',
+                    type       : 'devindex-data-updated',
+                    url        : cacheKey
+                })
+            }
+
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /**
+     * @summary Reads and verifies a complete `users.jsonl` response (status 200, non-empty, matching uncompressed
+     * `Content-Length`, valid JSON object first and last lines) and returns decoded bytes plus a cacheable Response.
+     * @param {Response} response
+     * @returns {Promise<{bytes: Uint8Array, response: Response}|null>}
+     * @protected
+     */
+    async verifyUsersResponse(response) {
+        try {
+            if (!response?.ok || response.status !== 200) {
+                return null
+            }
+
+            const
+                bytes           = new Uint8Array(await response.arrayBuffer()),
+                contentLength   = response.headers.get('content-length')?.trim(),
+                contentEncoding = response.headers.get('content-encoding')?.trim().toLowerCase(),
+                isSpace         = code => code === 32 || code === 9 || code === 10 || code === 13;
+
+            if (!bytes.byteLength) {
+                return null
+            }
+
+            if ((!contentEncoding || contentEncoding === 'identity') && contentLength) {
+                if (!/^\d+$/.test(contentLength) || bytes.byteLength !== Number(contentLength)) {
+                    return null
+                }
+            }
+
+            let start = 0,
+                end   = bytes.byteLength - 1;
+
+            while (start <= end && isSpace(bytes[start])) start++;
+            while (end >= start && isSpace(bytes[end]))   end--;
+
+            if (start > end) {
+                return null
+            }
+
+            let firstEnd  = start,
+                lastStart = end;
+
+            while (firstEnd <= end && bytes[firstEnd] !== 10 && bytes[firstEnd] !== 13) firstEnd++;
+            while (lastStart > start && bytes[lastStart - 1] !== 10 && bytes[lastStart - 1] !== 13) lastStart--;
+
+            const
+                decoder = new TextDecoder('utf-8', {fatal: true}),
+                isObj   = slice => {
+                    const value = JSON.parse(decoder.decode(slice));
+
+                    return Boolean(
+                        value && typeof value === 'object' && !Array.isArray(value)
+                        && typeof (value.l ?? value.login) === 'string'
+                    )
+                };
+
+            if (!isObj(bytes.subarray(start, firstEnd)) || (lastStart > start && !isObj(bytes.subarray(lastStart, end + 1)))) {
+                return null
+            }
+
+            const headers = new Headers({'content-length': String(bytes.byteLength)});
+
+            for (const name of ['content-type', 'etag', 'last-modified']) {
+                const value = response.headers.get(name);
+
+                value && headers.set(name, value)
+            }
+
+            !headers.has('content-type') && headers.set('content-type', 'application/json');
+
+            return {bytes, response: new Response(bytes, {status: 200, headers})}
+        } catch {
+            return null
+        }
     }
 
     /**

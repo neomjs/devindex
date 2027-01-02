@@ -67,6 +67,29 @@ class StatusToolbar extends Toolbar {
             text     : 'Stop',
             ui       : 'secondary'
         }, {
+            ntype    : 'container',
+            cls      : ['devindex-data-update-notice'],
+            flex     : 'none',
+            layout   : {ntype: 'hbox', align: 'center'},
+            reference: 'data-update-notice',
+            role     : 'status',
+            vdom     : {
+                'aria-live': 'polite',
+                cn         : []
+            },
+            items    : [{
+                ntype    : 'button',
+                cls      : ['devindex-data-update-button'],
+                flex     : 'none',
+                handler  : 'up.onDataUpdateClick',
+                height   : 22,
+                hidden   : true,
+                iconCls  : 'fa-solid fa-arrows-rotate',
+                reference: 'data-update-button',
+                text     : 'Newer index ready — Reload',
+                ui       : 'secondary'
+            }]
+        }, {
             ntype : 'container',
             cls   : ['devindex-stats-container'],
             layout: {ntype: 'hbox', align: 'center'},
@@ -112,11 +135,64 @@ class StatusToolbar extends Toolbar {
     }
 
     /**
-     * @summary Hydrates counts and streaming visibility from an already-bound store once child items exist.
+     * @summary Syncs the newer-dataset reload notice when this toolbar attaches to a window.
+     * @param {Number|String|null} value
+     * @param {Number|String|null} oldValue
+     * @protected
+     */
+    afterSetWindowId(value, oldValue) {
+        super.afterSetWindowId(value, oldValue);
+        value && this.isConstructed && this.syncDataUpdateNotice()
+    }
+
+    /**
+     * @summary Detaches the worker config listener before destruction.
+     * @param {...*} args
+     */
+    destroy(...args) {
+        Neo.currentWorker?.un?.('neoConfigChange', this.onNeoConfigChange, this);
+        super.destroy(...args)
+    }
+
+    /**
+     * @summary Hydrates counts, streaming visibility, and any pending data-update notice once child items exist.
      */
     onConstructed() {
         super.onConstructed();
-        this.store && this.syncFromStore()
+
+        let me = this;
+
+        Neo.currentWorker?.on?.('neoConfigChange', me.onNeoConfigChange, me);
+        me.store && me.syncFromStore();
+        me.syncDataUpdateNotice()
+    }
+
+    /**
+     * @summary Reloads the window so the newly cached contributor snapshot takes effect.
+     */
+    onDataUpdateClick() {
+        Neo.Main.reloadWindow({windowId: this.windowId})
+    }
+
+    /**
+     * @summary Reveals the reload notice when the service worker stores a newer dataset for this window.
+     * @param {Object} config
+     * @protected
+     */
+    onNeoConfigChange(config) {
+        config?.dataUpdateWindows && this.syncDataUpdateNotice()
+    }
+
+    /**
+     * @summary Toggles the newer-dataset reload button based on this window's update flag in `Neo.config`.
+     * @protected
+     */
+    syncDataUpdateNotice() {
+        let button = this.getReference('data-update-button');
+
+        if (button) {
+            button.hidden = !Boolean(this.windowId && Neo.config.dataUpdateWindows?.[this.windowId])
+        }
     }
 
     /**

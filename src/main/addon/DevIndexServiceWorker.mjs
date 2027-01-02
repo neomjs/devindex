@@ -21,6 +21,35 @@ class DevIndexServiceWorker extends ServiceWorkerAddon {
     }
 
     /**
+     * @param {Object} config
+     */
+    construct(config) {
+        super.construct(config);
+        WorkerManager.on('message:devindexDataUpdated', this.onDataUpdated, this)
+    }
+
+    /**
+     * @summary Bridges the service worker's newer-dataset notice to this window and the App worker.
+     * @param {Object} data
+     * @param {String} [data.url]
+     * @protected
+     */
+    onDataUpdated(data) {
+        const url = data?.url || null;
+
+        globalThis.dispatchEvent?.(new CustomEvent('devindex-data-updated', {detail: {url}}));
+
+        WorkerManager.setNeoConfig({
+            broadcast: true,
+            config   : {
+                dataUpdateWindows: {
+                    [WorkerManager.windowId]: url || true
+                }
+            }
+        })
+    }
+
+    /**
      * @summary The public mount root the production entry belongs to, derived from the build's `basePath`.
      * @returns {URL}
      */

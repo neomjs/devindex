@@ -7,21 +7,24 @@ import {fileURLToPath}          from 'url';
 import {assembleSite}           from '../../../../buildScripts/assemblePagesSite.mjs';
 
 /**
- * @summary Cold offline bookmark proof for the assembled site: the real production build served from a loopback
- * mount with `Cache-Control: no-store`, a persistent Chromium profile warmed online, closed, then relaunched offline
- * before its first navigation. The saved bookmark must boot the shell, mount the Grid and filter synthetic rows.
+ * @summary Cold offline bookmark proof for the assembled site: the real production build served from loopback origins
+ * with `Cache-Control: no-store`, persistent Chromium profiles warmed online, closed, then relaunched offline before
+ * their first navigation. The saved bookmark must boot the shell, mount the Grid, filter synthetic rows and keep
+ * index data out of `CacheStorage`; a failed build change must not displace the active build.
  *
  * Requires `npm run build-all -- -l no -p no` first. Uses `CHROME_PATH` or `/usr/bin/chromium` when present,
  * otherwise Playwright's installed browser.
  */
 const
-    REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..'),
-    USERS     = [
+    REPO_ROOT  = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..'),
+    PROD_CONFIG = path.join(REPO_ROOT, 'dist/production/apps/devindex/neo-config.json'),
+    USERS      = [
         {l: 'alice', n: 'Alice', tc: 100, cy: [10], y: [100], py: [], fy: 2026},
         {l: 'bob',   n: 'Bob',   tc: 50,  cy: [5],  y: [50],  py: [], fy: 2026}
     ],
-    DATA      = USERS.map(user => JSON.stringify(user)).join('\n') + '\n',
-    MIME      = {
+    DATA       = USERS.map(user => JSON.stringify(user)).join('\n') + '\n',
+    DATA_ROUTE = '**/resources/data/users.jsonl**',
+    MIME       = {
         '.css'  : 'text/css',
         '.html' : 'text/html',
         '.js'   : 'text/javascript',
@@ -33,36 +36,53 @@ const
     };
 
 function loadConfig() {
-    const
-        production = path.join(REPO_ROOT, 'dist/production/apps/devindex/neo-config.json'),
-        shell      = path.join(REPO_ROOT, 'dist/production/serviceworker.js');
+    const production = PROD_CONFIG,
+          shell      = path.join(REPO_ROOT, 'dist/production/serviceworker.js');
 
     if (!fs.existsSync(production) || !fs.existsSync(shell)) {
         throw new Error('dist/production is missing: run `npm run build-all -- -l no -p no` first')
     }
+
+    return JSON.parse(fs.readFileSync(production, 'utf-8')).buildId
+}
+
+function tempDir(prefix) {
+    // Chromium's `SingletonSocket` path must stay under the Unix socket limit; a worktree-local TMPDIR can exceed it.
+    const base = fs.existsSync('/tmp') ? '/tmp' : os.tmpdir();
+
+    return fs.mkdtempSync(path.join(base, prefix))
 }
 
 function assemble(out, publicBase='http://127.0.0.1/devindex/') {
-    const dataFile = path.join(os.tmpdir(), `devindex-offline-${process.pid}.jsonl`);
+    const dataDir  = tempDir('devindex-offline-data-'),
+          dataFile = path.join(dataDir, 'users.jsonl');
 
     fs.writeFileSync(dataFile, DATA);
 
-    return assembleSite({
+    const receipt = assembleSite({
         dataFile,
         out,
         publicBase,
         receipt: {commit: 'offline-shell-test'},
         root   : REPO_ROOT
-    })
+    });
+
+    fs.rmSync(dataDir, {recursive: true, force: true});
+
+    return receipt
 }
 
 /**
- * @summary Serves an assembled site under `mount` (for example `/devindex/`, or `/` when the whole origin belongs
- * to this project), answering every response with `Cache-Control: no-store`.
+ * @summary Serves an assembled site under `mount` (`/devindex/`, or `/` when the whole origin belongs to this
+ * project), answering every response with `Cache-Control: no-store`. `requests` records every answered path.
  */
-function serveSite(root, mount) {
+function serveSite(root, mount, {failedPaths = new Set()} = {}) {
+    const requests = [];
+
     const server = http.createServer((req, res) => {
         const url = new URL(req.url, 'http://127.0.0.1');
+
+        requests.push(req.url);
 
         if (!url.pathname.startsWith(mount)) {
             res.writeHead(404, {'Cache-Control': 'no-store'});
@@ -80,7 +100,7 @@ function serveSite(root, mount) {
             target = path.join(target, 'index.html')
         }
 
-        if (!fs.existsSync(target)) {
+        if (failedPaths.has(relative) || !fs.existsSync(target)) {
             res.writeHead(404, {'Cache-Control': 'no-store'});
             res.end('missing');
             return
@@ -94,17 +114,100 @@ function serveSite(root, mount) {
         fs.createReadStream(target).pipe(res)
     });
 
+    server.requests = requests;
+
+    return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)))
+}
+
+/**
+ * @summary A second loopback origin that forwards `/devindex/` to the direct origin's server, without adding a
+ * cache of its own. Used to prove the bookmark works on a forwarding host as well as the direct one.
+ */
+function serveForwarding(targetPort, mount) {
+    const requests = [];
+
+    const server = http.createServer((req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1');
+
+        requests.push(req.url);
+
+        if (!url.pathname.startsWith(mount)) {
+            res.writeHead(404, {'Cache-Control': 'no-store'});
+            res.end('outside mount');
+            return
+        }
+
+        const upstream = http.request({
+            host: '127.0.0.1',
+            port: targetPort,
+            path: url.pathname
+        }, response => {
+            res.writeHead(response.statusCode, {
+                'Cache-Control': 'no-store',
+                'Content-Type' : response.headers['content-type'] || 'application/octet-stream'
+            });
+            response.pipe(res)
+        });
+
+        upstream.on('error', () => {
+            res.writeHead(502, {'Cache-Control': 'no-store'});
+            res.end('bad gateway')
+        });
+
+        upstream.end()
+    });
+
+    server.requests = requests;
+
     return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)))
 }
 
 function launchProfile(profileDir) {
     const executablePath = process.env.CHROME_PATH || (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
 
+    // Chromium puts its `SingletonSocket` under TMPDIR; a long harness TMPDIR exceeds the Unix socket path limit.
+    const env = fs.existsSync('/tmp') ? {...process.env, TMPDIR: '/tmp'} : process.env;
+
     return chromium.launchPersistentContext(profileDir, {
         executablePath,
+        env,
         headless: true,
         args    : ['--no-sandbox']
     })
+}
+
+/**
+ * @param {import('@playwright/test').BrowserContext} context
+ * @param {Import['Playwright']['CDPSession']} page
+ */
+function trackErrors(page, errors) {
+    page.on('pageerror', error => errors.push(`pageerror: ${error.message}`));
+    page.on('console', message => {
+        if (message.type() === 'error') {
+            const text = message.text();
+
+            // Third-party font hosts are outside this shell's control; only local failures and code errors count
+            if (text.includes('ERR_NAME_NOT_RESOLVED')) {
+                return
+            }
+
+            errors.push(`console.error: ${text}`)
+        }
+    })
+}
+
+/**
+ * @summary Routes only the index data request at Playwright's data boundary, so the shell stays independent of
+ * `#278`'s IndexedDB hydration: the synthetic two-row source is supplied without the server cache and without the
+ * shell `CacheStorage` ever holding index data.
+ * @param {import('@playwright/test').BrowserContext} context
+ */
+async function routeSyntheticData(context) {
+    await context.route(DATA_ROUTE, route => route.fulfill({
+        status     : 200,
+        contentType: 'application/json',
+        body       : DATA
+    }))
 }
 
 async function openBookmark(page, url) {
@@ -141,35 +244,27 @@ async function waitForShellInstalled(page) {
     await page.waitForSelector('.devindex-status-toolbar', {timeout: 30000})
 }
 
-test.describe('assembled offline bookmark after a browser restart', () => {
-    test.beforeAll(() => loadConfig());
-
-    test('direct mount warms its worker, survives a full offline relaunch and filters synthetic rows', async () => {
-        const
-            out     = fs.mkdtempSync(path.join(os.tmpdir(), 'devindex-offline-site-')),
-            profile = fs.mkdtempSync(path.join(os.tmpdir(), 'devindex-offline-profile-')),
-            server  = await serveSite(out, '/devindex/'),
-            port    = server.address().port,
-            origin  = `http://127.0.0.1:${port}`;
-
-        assemble(out);
-
-        let context = await launchProfile(profile);
-
+/**
+ * @summary Reads the worker's registration, stored shell and cache keys in the page.
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<Object>}
+ */
+async function inspectShell(page) {
+    // A worker activation can still be reloading the page; retry until one evaluation reads a live document
+    for (let attempt = 0; ; attempt++) {
         try {
-            let page = context.pages()[0] || await context.newPage();
-
-            await openBookmark(page, `${origin}/devindex/`);
-            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
-            await waitForShellInstalled(page);
-            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
-
-            const workerInfo = await page.evaluate(async () => {
+            return await page.evaluate(async () => {
                 const registrations = await navigator.serviceWorker.getRegistrations();
                 let storedShell = null;
+                const cacheEntries = [];
 
                 for (const name of await caches.keys()) {
-                    const match = await (await caches.open(name)).match(location.origin + location.pathname);
+                    const cache = await caches.open(name);
+                    const keys  = await cache.keys();
+
+                    cacheEntries.push(...keys.map(key => key.url));
+
+                    const match = await cache.match(location.origin + location.pathname, {ignoreSearch: true});
 
                     if (match) {
                         storedShell = {
@@ -180,21 +275,107 @@ test.describe('assembled offline bookmark after a browser restart', () => {
                 }
 
                 return {
+                    cacheEntries,
                     controller: navigator.serviceWorker.controller?.scriptURL,
                     registrations: registrations.map(registration => ({
                         active: registration.active?.scriptURL,
-                        scope : registration.scope
+                        scope : registration.scope,
+                        waiting: registration.waiting?.scriptURL
                     })),
                     storedShell
                 }
-            });
+            })
+        } catch (error) {
+            if (attempt >= 20) {
+                throw error
+            }
 
-            expect(workerInfo.registrations).toHaveLength(1);
-            expect(workerInfo.registrations[0].scope).toBe(`${origin}/devindex/`);
-            expect(workerInfo.registrations[0].active).toContain(`${origin}/devindex/serviceworker.js?buildId=`);
-            expect(workerInfo.controller).toContain(`${origin}/devindex/serviceworker.js`);
-            expect(workerInfo.storedShell.status).toBe(200);
-            expect(workerInfo.storedShell.type).toContain('text/html');
+            await page.waitForLoadState('load').catch(() => {});
+            await new Promise(resolve => setTimeout(resolve, 250))
+        }
+    }
+}
+
+/**
+ * @param {import('@playwright/test').Page} page
+ * @param {String} url
+ * @returns {Promise<Object>}
+ */
+async function fetchScriptInfo(page, url) {
+    return page.evaluate(async target => {
+        const response = await fetch(target, {cache: 'no-store'});
+
+        return {
+            contentType: response.headers.get('content-type'),
+            status     : response.status
+        }
+    }, url)
+}
+
+/**
+ * @summary Asserts the shell invariants on a warmed page: mount scope, build-keyed worker, JavaScript MIME, stored
+ * HTML shell, build identity and no index data in any cache.
+ */
+async function expectWarmShell(page, {origin, mount, buildId, requests, errors}) {
+    const shell = await inspectShell(page);
+
+    expect(shell.registrations).toHaveLength(1);
+    expect(shell.registrations[0].scope).toBe(`${origin}${mount}`);
+    expect(shell.registrations[0].active).toBe(`${origin}${mount}serviceworker.js?buildId=${buildId}`);
+    expect(shell.controller).toBe(`${origin}${mount}serviceworker.js?buildId=${buildId}`);
+    expect(shell.storedShell).toEqual({status: 200, type: 'text/html'});
+
+    // Index data never enters any CacheStorage entry
+    expect(shell.cacheEntries.filter(url => url.includes('/resources/data/'))).toEqual([]);
+
+    const script = await fetchScriptInfo(page, `${origin}${mount}serviceworker.js`);
+
+    expect(script.status).toBe(200);
+    expect(script.contentType).toContain('javascript');
+
+    // The served production config carries the same build identity the worker registered under
+    const servedConfig = await page.evaluate(async target => (await fetch(target)).json(), `${origin}${mount}dist/production/neo-config.json`);
+
+    expect(servedConfig.buildId).toBe(buildId);
+
+    expect(errors).toEqual([]);
+    expect(requests.length).toBeGreaterThan(0)
+}
+
+test.describe('assembled offline bookmark after a browser restart', () => {
+    let buildId;
+
+    test.beforeAll(() => {
+        buildId = loadConfig()
+    });
+
+    test('direct mount warms its worker, keeps data out of CacheStorage, survives an offline relaunch and filters', async () => {
+        const
+            out     = tempDir('devindex-offline-site-'),
+            profile = tempDir('devindex-offline-profile-'),
+            server  = await serveSite(out, '/devindex/'),
+            port    = server.address().port,
+            origin  = `http://127.0.0.1:${port}`,
+            errors  = [];
+
+        let context = await launchProfile(profile);
+
+        try {
+            assemble(out);
+            await routeSyntheticData(context);
+
+            let page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await waitForShellInstalled(page);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+
+            await expectWarmShell(page, {buildId, errors, mount: '/devindex/', origin, requests: server.requests});
+
+            const requestsAtStop = server.requests.length;
 
             await context.close();
             context = null;
@@ -203,7 +384,9 @@ test.describe('assembled offline bookmark after a browser restart', () => {
             await new Promise(resolve => server.close(resolve));
 
             context = await launchProfile(profile);
-            page    = context.pages()[0] || await context.newPage();
+            await routeSyntheticData(context);
+            page = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
 
             await openBookmark(page, `${origin}/devindex/?country=DE#/home`);
             await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
@@ -217,78 +400,174 @@ test.describe('assembled offline bookmark after a browser restart', () => {
             const rowsText = await page.locator('.neo-grid-row:visible').allInnerTexts();
 
             expect(rowsText.join('\n')).toContain('bob');
-            expect(rowsText.join('\n')).not.toContain('alice')
+            expect(rowsText.join('\n')).not.toContain('alice');
+            expect(errors).toEqual([]);
+            expect(server.requests.length).toBe(requestsAtStop)
         } finally {
             context && await context.close().catch(() => {});
-            server.listening && await new Promise(resolve => server.close(resolve))
+            server.listening && await new Promise(resolve => server.close(resolve));
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
+        }
+    });
+
+    test('a second origin forwarding the mount warms its own worker and survives an offline relaunch', async () => {
+        const
+            out      = tempDir('devindex-offline-fwd-'),
+            profile  = tempDir('devindex-offline-profile-'),
+            direct   = await serveSite(out, '/devindex/'),
+            forward  = await serveForwarding(direct.address().port, '/devindex/'),
+            origin   = `http://127.0.0.1:${forward.address().port}`,
+            errors   = [];
+
+        let context = await launchProfile(profile);
+
+        try {
+            assemble(out);
+            await routeSyntheticData(context);
+
+            let page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await waitForShellInstalled(page);
+
+            await expectWarmShell(page, {buildId, errors, mount: '/devindex/', origin, requests: forward.requests});
+
+            const forwardAtStop = forward.requests.length,
+                  directAtStop  = direct.requests.length;
+
+            await context.close();
+            context = null;
+            await new Promise(resolve => forward.close(resolve));
+            await new Promise(resolve => direct.close(resolve));
+
+            context = await launchProfile(profile);
+            await routeSyntheticData(context);
+            page = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/#/home`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            expect(errors).toEqual([]);
+            expect(forward.requests.length).toBe(forwardAtStop);
+            expect(direct.requests.length).toBe(directAtStop)
+        } finally {
+            context && await context.close().catch(() => {});
+            forward.listening && await new Promise(resolve => forward.close(resolve));
+            direct.listening  && await new Promise(resolve => direct.close(resolve));
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
         }
     });
 
     test('the same bookmark works when the entire origin belongs to the project', async () => {
         const
-            out     = fs.mkdtempSync(path.join(os.tmpdir(), 'devindex-offline-root-')),
-            profile = fs.mkdtempSync(path.join(os.tmpdir(), 'devindex-offline-profile-')),
+            out     = tempDir('devindex-offline-root-'),
+            profile = tempDir('devindex-offline-profile-'),
             server  = await serveSite(out, '/'),
             port    = server.address().port,
-            origin  = `http://127.0.0.1:${port}`;
+            origin  = `http://127.0.0.1:${port}`,
+            errors  = [];
 
         assemble(out, `${origin}/`);
 
         let context = await launchProfile(profile);
 
         try {
+            await routeSyntheticData(context);
+
             let page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
 
             await openBookmark(page, `${origin}/`);
             await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
             await waitForShellInstalled(page);
-            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await expectWarmShell(page, {buildId, errors, mount: '/', origin, requests: server.requests});
+
+            const requestsAtStop = server.requests.length;
 
             await context.close();
             context = null;
             await new Promise(resolve => server.close(resolve));
 
             context = await launchProfile(profile);
-            page    = context.pages()[0] || await context.newPage();
+            await routeSyntheticData(context);
+            page = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
 
             await openBookmark(page, `${origin}/`);
-            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000})
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            expect(errors).toEqual([]);
+            expect(server.requests.length).toBe(requestsAtStop)
         } finally {
             context && await context.close().catch(() => {});
-            server.listening && await new Promise(resolve => server.close(resolve))
+            server.listening && await new Promise(resolve => server.close(resolve));
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
         }
     });
 
-    test('a failed data response never becomes the shell or a cached index', async () => {
+    test('a clean profile does not report a successful offline install', async () => {
         const
-            out     = fs.mkdtempSync(path.join(os.tmpdir(), 'devindex-offline-missing-')),
-            profile = fs.mkdtempSync(path.join(os.tmpdir(), 'devindex-offline-profile-')),
+            out     = tempDir('devindex-offline-clean-'),
+            profile = tempDir('devindex-offline-profile-'),
             server  = await serveSite(out, '/devindex/'),
             port    = server.address().port,
             origin  = `http://127.0.0.1:${port}`;
 
         assemble(out);
 
-        const original = server.listeners('request')[0];
+        // A clean profile never warmed the shell: with the site unavailable, the bookmark must not boot the app
+        fs.rmSync(out, {recursive: true, force: true});
 
-        server.removeAllListeners('request');
-        server.on('request', (req, res) => {
-            if (req.url === '/devindex/apps/devindex/resources/data/users.jsonl') {
-                res.writeHead(503, {'Cache-Control': 'no-store'});
-                res.end('unavailable');
-                return
-            }
+        const context = await launchProfile(profile);
 
-            original(req, res)
-        });
+        try {
+            const page = context.pages()[0] || await context.newPage();
+
+            const response = await page.goto(`${origin}/devindex/`, {waitUntil: 'load', timeout: 30000});
+
+            expect(response.status()).toBe(404);
+            expect(await page.evaluate(async () => ({
+                toolbar   : document.querySelector('.devindex-status-toolbar'),
+                controller: Boolean(navigator.serviceWorker.controller),
+                caches    : await caches.keys(),
+                workers   : (await navigator.serviceWorker.getRegistrations()).length
+            }))).toEqual({toolbar: null, controller: false, caches: [], workers: 0})
+        } finally {
+            await context.close().catch(() => {});
+            server.listening && await new Promise(resolve => server.close(resolve));
+            fs.rmSync(profile, {recursive: true, force: true})
+        }
+    });
+
+    test('a failed data response never becomes the shell or a cached index', async () => {
+        const
+            out     = tempDir('devindex-offline-missing-'),
+            profile = tempDir('devindex-offline-profile-'),
+            server  = await serveSite(out, '/devindex/', {failedPaths: new Set(['apps/devindex/resources/data/users.jsonl'])}),
+            port    = server.address().port,
+            origin  = `http://127.0.0.1:${port}`;
+
+        assemble(out);
 
         let context = await launchProfile(profile);
 
         try {
             let page = context.pages()[0] || await context.newPage();
 
+            // No Playwright data route here: the data request gets the 503 (or offline failure) every time
             await openBookmark(page, `${origin}/devindex/`);
             await waitForShellInstalled(page);
+
+            const shell = await inspectShell(page);
+
+            expect(shell.cacheEntries.filter(url => url.includes('/resources/data/'))).toEqual([]);
+
             await context.close();
             context = null;
             await new Promise(resolve => server.close(resolve));
@@ -301,7 +580,196 @@ test.describe('assembled offline bookmark after a browser restart', () => {
             await expect(page.locator('.neo-grid-row')).toHaveCount(0)
         } finally {
             context && await context.close().catch(() => {});
-            server.listening && await new Promise(resolve => server.close(resolve))
+            server.listening && await new Promise(resolve => server.close(resolve));
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
+        }
+    });
+
+    test('build B with a missing file never displaces build A, and opens offline after the file returns', async () => {
+        const
+            outA          = tempDir('devindex-offline-build-a-'),
+            outB          = tempDir('devindex-offline-build-b-'),
+            profile       = tempDir('devindex-offline-profile-'),
+            buildB        = `${buildId}b`,
+            failedRelative = 'dist/production/apps/devindex/resources/device-benchmark.mjs',
+            failedPaths   = new Set([failedRelative]),
+            errors        = [];
+
+        assemble(outA);
+
+        // Build B: a new build id, its own shell document title and main script marker, served after build A
+        fs.cpSync(outA, outB, {recursive: true});
+
+        for (const configPath of ['dist/production/neo-config.json', 'dist/production/apps/devindex/neo-config.json']) {
+            const full   = path.join(outB, configPath),
+                  config = JSON.parse(fs.readFileSync(full, 'utf-8'));
+
+            config.buildId = buildB;
+            fs.writeFileSync(full, JSON.stringify(config))
+        }
+
+        const shellManifestPath = path.join(outB, 'devindex-shell.json'),
+              shellManifest     = JSON.parse(fs.readFileSync(shellManifestPath, 'utf-8'));
+
+        shellManifest.buildId = buildB;
+        fs.writeFileSync(shellManifestPath, JSON.stringify(shellManifest, null, 2));
+
+        for (const workerPath of ['serviceworker.js', 'dist/production/serviceworker.js']) {
+            const full  = path.join(outB, workerPath),
+                  stamp = `neo-build-id:${buildId}`;
+
+            fs.writeFileSync(full, fs.readFileSync(full, 'utf-8').replace(stamp, `neo-build-id:${buildB}`))
+        }
+
+        const rootIndexB = path.join(outB, 'index.html');
+
+        fs.writeFileSync(rootIndexB, fs.readFileSync(rootIndexB, 'utf-8').replace(
+            '<title>DevIndex: Top 50,000 GitHub Developers by Contributions</title>',
+            '<title>DevIndex Build B</title>'
+        ));
+
+        const mainB = path.join(outB, 'dist/production/main.js');
+
+        fs.appendFileSync(mainB, '\n// build-b-marker\n');
+
+        // A single server whose document root switches from build A to build B; build B is served with one required
+        // manifest file missing until the test restores it.
+        let serveFailures = new Set(),
+            serverRoot    = outA;
+
+        const server = http.createServer((req, res) => {
+                  const
+                      url      = new URL(req.url, 'http://127.0.0.1'),
+                      mount    = '/devindex/',
+                      relative = url.pathname.startsWith(mount) ? url.pathname.slice(mount.length) : null;
+
+                  if (relative === null) {
+                      res.writeHead(404, {'Cache-Control': 'no-store'});
+                      res.end('outside mount');
+                      return
+                  }
+
+                  const served = serveFailures.has(relative) ? null : path.join(serverRoot, relative || 'index.html');
+
+                  if (!served || !fs.existsSync(served)) {
+                      res.writeHead(404, {'Cache-Control': 'no-store'});
+                      res.end('missing');
+                      return
+                  }
+
+                  res.writeHead(200, {
+                      'Cache-Control': 'no-store',
+                      'Content-Type' : MIME[path.extname(served)] || 'application/octet-stream'
+                  });
+                  fs.createReadStream(served).pipe(res)
+              });
+
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+
+        const
+            port   = server.address().port,
+            origin = `http://127.0.0.1:${port}`;
+
+        let context = await launchProfile(profile);
+
+        try {
+            await routeSyntheticData(context);
+
+            let page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
+
+            // Warm build A
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await waitForShellInstalled(page);
+
+            expect(await page.title()).not.toContain('Build B');
+
+            // Now serve build B without one required manifest file: its install must fail and build A must stay active
+            serverRoot    = outB;
+            serveFailures = failedPaths;
+
+            await page.goto(`${origin}/devindex/`, {waitUntil: 'load', timeout: 30000});
+            await page.waitForTimeout(3000);
+
+            const afterFailedB = await inspectShell(page);
+
+            expect(afterFailedB.registrations).toHaveLength(1);
+            expect(afterFailedB.registrations[0].active).toBe(`${origin}/devindex/serviceworker.js?buildId=${buildId}`);
+            expect(afterFailedB.cacheEntries.some(url => url.includes(`:${buildB}`))).toBe(false);
+
+            // Build A's cached assets stay A: the attempted B transfer never mixed into them
+            const cachedMain = await page.evaluate(async () => (await fetch('/devindex/dist/production/main.js')).text());
+
+            expect(cachedMain).not.toContain('build-b-marker');
+
+            // Offline restart still boots the complete build A
+            await context.close();
+            context = null;
+            await new Promise(resolve => server.close(resolve));
+
+            context = await launchProfile(profile);
+            await routeSyntheticData(context);
+            page = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            expect(await page.title()).not.toContain('Build B');
+            expect(await page.evaluate(async () => (await fetch('/devindex/dist/production/main.js')).text())).not.toContain('build-b-marker');
+
+            // Visit online with the missing file restored: build B installs and activates
+            await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
+            serveFailures = new Set();
+
+            await page.goto(`${origin}/devindex/`, {waitUntil: 'load', timeout: 30000});
+
+            // Activating build B reloads this page once (`reloadWhenActive`), so retry until the registration settles
+            await expect.poll(async () => {
+                try {
+                    return await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.scriptURL)
+                } catch {
+                    return null
+                }
+            }, {timeout: 30000}).toBe(`${origin}/devindex/serviceworker.js?buildId=${buildB}`);
+
+            await page.waitForLoadState('load');
+            await page.waitForTimeout(500);
+
+            const afterB = await inspectShell(page);
+
+            expect(afterB.registrations[0].active).toBe(`${origin}/devindex/serviceworker.js?buildId=${buildB}`);
+            expect(afterB.cacheEntries.some(url => url.includes('/resources/data/'))).toBe(false);
+
+            await context.close();
+            context = null;
+            await new Promise(resolve => server.close(resolve));
+
+            // Next offline restart opens build B as a whole
+            context = await launchProfile(profile);
+            await routeSyntheticData(context);
+            page = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            expect(await page.title()).toContain('Build B');
+            expect(await page.evaluate(async () => (await fetch('/devindex/dist/production/main.js')).text())).toContain('build-b-marker');
+            expect(await page.evaluate(async target => (await (await fetch(target)).json()).buildId, `${origin}/devindex/dist/production/neo-config.json`)).toBe(buildB);
+
+            // The two console errors below belong to the deliberate failed B install and the build-change reload
+            expect(errors.filter(message =>
+                !message.includes('DevIndex shell install incomplete') &&
+                !message.includes('The build changed,')
+            )).toEqual([])
+        } finally {
+            context && await context.close().catch(() => {});
+            server.listening && await new Promise(resolve => server.close(resolve));
+            for (const dir of [outA, outB, profile]) {
+                fs.rmSync(dir, {recursive: true, force: true})
+            }
         }
     });
 });

@@ -6,10 +6,14 @@ import ServiceBase from './node_modules/neo.mjs/src/worker/ServiceBase.mjs';
  * @summary DevIndex's service worker keeps the assembled production shell at the project mount: it precaches one
  * complete build and serves the saved entry document plus that build's assets from its own build-keyed cache.
  *
- * `ServiceBase` provides the registration scope, engine version and build id in the cache name, the network-first
- * data route and the old-cache cleanup. This subclass adds the mount-scoped offline shell:
+ * `ServiceBase` provides the registration scope, engine version and build id in the cache name, the build-keyed
+ * cache cleanup and the asset preload helper. This subclass owns the fetch route:
  * - navigation to the mount entry answers from the complete build cache, keeping the public URL and query intact;
- * - production build requests answer from that same cache, so a shell never mixes files of two builds;
+ * - production build and root image requests answer from that same cache, so a shell never mixes files of two builds;
+ * - the mount document and production `neo-config.json` refresh online with the cached complete build as the offline
+ *   fallback, so an online visit discovers a new build while a failed install never overwrites the active build;
+ * - index data under `/resources/data/` is always network-only and never stored in any cache;
+ * - `cachePaths` and `networkFirstPaths` stay empty, so no unmatched request is dynamically cached under the mount;
  * - `install` precaches the assembler's shell manifest and activates only after every file succeeded.
  *
  * A failed or partial precache rejects `install`, leaving the last complete worker active and its cache untouched.
@@ -43,13 +47,18 @@ class ServiceWorker extends ServiceBase {
     }
 
     /**
-     * @summary Only index data stays network-first. The shell keeps its own build's config and main files so a
-     * partially deployed build cannot combine a new `neo-config.json` with the previous build's scripts.
-     * @member {String[]} networkFirstPaths=['/resources/data/']
+     * @summary Disabled: this worker caches only the build's precached shell, never arbitrary requests it happens
+     * to see under the mount. `ServiceBase#onFetch` would otherwise dynamically cache `/resources/` or `/node_modules`.
+     * @member {String[]} cachePaths=[]
      */
-    networkFirstPaths = [
-        '/resources/data/'
-    ]
+    cachePaths = []
+    /**
+     * @summary Disabled: `ServiceBase#onFetch` treats its network-first list as network-first with a cache fallback
+     * and stores every `200 OK` in this cache. Index data must stay out of shell `CacheStorage` entirely, so
+     * {@link #onFetch} answers `/resources/data/` network-only before any `ServiceBase` route runs.
+     * @member {String[]} networkFirstPaths=[]
+     */
+    networkFirstPaths = []
     /**
      * @member {String} workerId='service'
      * @protected
@@ -83,6 +92,14 @@ class ServiceWorker extends ServiceBase {
     }
 
     /**
+     * @summary The root images folder inside this registration's mount, which the production theme CSS references.
+     * @returns {URL}
+     */
+    getImagesRootUrl() {
+        return new URL('resources/images/', this.getMountUrl())
+    }
+
+    /**
      * @summary Whether a request is a navigation to the saved mount entry, its query and hash aside.
      * @param {Request} request
      * @returns {Boolean}
@@ -101,28 +118,64 @@ class ServiceWorker extends ServiceBase {
     }
 
     /**
-     * @summary Whether a request is for a production build asset inside this registration's mount. Data belongs to
-     * the index layer, never to the shell cache, so `/resources/data/` stays out of this route.
+     * @summary The production config URL whose `buildId` the page reads to register this build's worker.
+     * @returns {String}
+     */
+    getProductionConfigUrl() {
+        return new URL('dist/production/neo-config.json', this.getMountUrl()).href
+    }
+
+    /**
+     * @summary Whether a request is for the production config inside this mount.
      * @param {Request} request
      * @returns {Boolean}
      */
-    isProductionAssetRequest(request) {
+    isConfigRequest(request) {
         if (request.method !== 'GET') {
             return false
         }
 
-        const
-            url  = new URL(request.url),
-            root = this.getProductionRootUrl();
+        const url = new URL(request.url);
 
-        return url.origin === root.origin &&
-            url.pathname.startsWith(root.pathname) &&
-            !url.pathname.includes('/resources/data/')
+        return url.href === this.getProductionConfigUrl()
     }
 
     /**
-     * @summary Routes the shell navigation and production build requests through the shell cache and leaves every
-     * other request, data included, to `ServiceBase`.
+     * @summary Whether a request is index data, which belongs to the data layer and never to the shell cache.
+     * @param {Request} request
+     * @returns {Boolean}
+     */
+    isDataRequest(request) {
+        return new URL(request.url).pathname.includes('/resources/data/')
+    }
+
+    /**
+     * @summary Whether a request is for a shell asset this build precached: the production build files or the root
+     * images its theme CSS references. Index data never matches, so it is never served from the shell cache.
+     * @param {Request} request
+     * @returns {Boolean}
+     */
+    isShellAssetRequest(request) {
+        if (request.method !== 'GET' || this.isDataRequest(request) || this.isConfigRequest(request)) {
+            return false
+        }
+
+        const
+            url    = new URL(request.url),
+            mount  = this.getMountUrl(),
+            root   = this.getProductionRootUrl(),
+            images = this.getImagesRootUrl();
+
+        if (url.origin !== mount.origin) {
+            return false
+        }
+
+        return url.pathname.startsWith(root.pathname) || url.pathname.startsWith(images.pathname)
+    }
+
+    /**
+     * @summary Routes only the shell navigation, production config, network-only data and shell assets. Every other
+     * request gets no `respondWith`, so the browser handles it directly and nothing is cached indiscriminately.
      * @param {FetchEvent} event
      */
     onFetch(event) {
@@ -133,19 +186,40 @@ class ServiceWorker extends ServiceBase {
             return
         }
 
-        // Config, data and any other network-first request keep ServiceBase's live-first route, even inside the
-        // production build: the shell cache must not pin a previous build's `neo-config.json`.
-        if (this.networkFirstPaths.some(key => request.url.includes(key))) {
-            super.onFetch(event);
+        if (this.isConfigRequest(request)) {
+            event.respondWith(this.respondShellConfig(request));
             return
         }
 
-        if (this.isProductionAssetRequest(request)) {
-            event.respondWith(this.respondShellAsset(request));
+        if (this.isDataRequest(request)) {
+            event.respondWith(fetch(request));
             return
         }
 
-        super.onFetch(event)
+        if (this.isShellAssetRequest(request)) {
+            event.respondWith(this.respondShellAsset(request))
+        }
+    }
+
+    /**
+     * @summary Network-first production config: an online visit reads the live `buildId` so it registers the new
+     * build's worker, while an offline visit falls back to the config that matches the cached complete build.
+     * @param {Request} request
+     * @returns {Promise<Response>}
+     */
+    async respondShellConfig(request) {
+        try {
+            return await fetch(request, {cache: 'reload'})
+        } catch {}
+
+        const cache = await caches.open(this.cacheName),
+              cached = await cache.match(request, {ignoreSearch: true});
+
+        if (cached) {
+            return cached
+        }
+
+        throw new Error(`DevIndex production config is unavailable offline: ${request.url}`)
     }
 
     /**
@@ -177,33 +251,22 @@ class ServiceWorker extends ServiceBase {
     }
 
     /**
-     * @summary Cache-first production asset lookup. A cache failure falls back to the network instead of blocking an
-     * online boot; a missing cached asset is fetched and cached when available.
+     * @summary Cache-first shell asset lookup. Only the build's precached files answer from the cache; an asset the
+     * precache did not store is fetched online without being cached, so the cache never mixes partial builds.
      * @param {Request} request
      * @returns {Promise<Response>}
      */
     async respondShellAsset(request) {
-        let cache;
-
         try {
-            cache = await caches.open(this.cacheName);
-            const cached = await cache.match(request, {ignoreSearch: true});
+            const cache = await caches.open(this.cacheName),
+                  cached = await cache.match(request, {ignoreSearch: true});
 
             if (cached) {
                 return cached
             }
         } catch {}
 
-        const response = await fetch(request);
-
-        if (response?.ok) {
-            try {
-                cache ??= await caches.open(this.cacheName);
-                await cache.put(request, response.clone())
-            } catch {}
-        }
-
-        return response
+        return fetch(request)
     }
 
     /**

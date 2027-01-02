@@ -305,29 +305,94 @@ test.describe('DevIndex offline shell worker', () => {
         expect(calls.some(({url}) => url.endsWith('missing.js'))).toBe(true)
     });
 
-    test('index data requests stay on the network-first route and never return the shell', async () => {
+    test('index data is network-only: a 200 is never stored in any cache and an offline fetch fails', async () => {
         const
             dataUrl = `${MOUNT}apps/devindex/resources/data/users.jsonl`,
             calls   = mockNetwork({
-                [dataUrl]: {body: '{"l":"live"}', type: 'application/json'}
+                [dataUrl]: {body: '{"l":"live"}', type: 'application/json'},
+                [`${MOUNT}dist/production/apps/devindex/resources/data/users.jsonl`]: {body: '{"l":"build"}', type: 'application/json'}
             });
 
         await (await caches.open(worker.cacheName)).put(MOUNT, new Response(SHELL, {status: 200, headers: {'content-type': 'text/html'}}));
 
-        // The shell manifest never includes index data, and production asset routing refuses it
-        expect(worker.isProductionAssetRequest(request(`${MOUNT}dist/production/apps/devindex/resources/data/users.jsonl`))).toBe(false);
+        const onFetch = worker.onFetch.bind(worker);
+
+        for (const url of [dataUrl, `${MOUNT}dist/production/apps/devindex/resources/data/users.jsonl`]) {
+            expect(worker.isShellAssetRequest(request(url)), `${url} is not a shell asset`).toBe(false);
+            expect(worker.networkFirstPaths).toEqual([]);
+            expect(worker.cachePaths).toEqual([]);
+
+            const event = fetchEvent(request(url));
+
+            onFetch(event);
+
+            const response = await event.response();
+
+            expect(await response.text()).toBe(url.includes('dist/production') ? '{"l":"build"}' : '{"l":"live"}');
+
+            for (const name of await caches.keys()) {
+                expect(await (await caches.open(name)).match(url, {ignoreSearch: true}), `${url} must stay out of ${name}`).toBeUndefined()
+            }
+        }
+
+        // Offline: the data request fails instead of answering with cached data or the shell document
+        globalThis.fetch = async () => {
+            throw new Error('offline')
+        };
+
+        const offline = fetchEvent(request(dataUrl));
+
+        onFetch(offline);
+
+        await expect(offline.response()).rejects.toThrow(/offline/)
+    });
+
+    test('unmatched requests are not intercepted or dynamically cached under the mount', async () => {
+        const
+            cache = await caches.open(worker.cacheName),
+            calls = mockNetwork({
+                [`${MOUNT}node_modules/pkg/file.mjs`]: {body: 'external()'},
+                [`${MOUNT}resources/css/app.css`]: {body: 'body{}'},
+                ['https://cdn.example.test/library.js']: {body: 'lib()'}
+            });
+
+        await cache.put(MOUNT, new Response(SHELL, {status: 200, headers: {'content-type': 'text/html'}}));
+
+        const onFetch = worker.onFetch.bind(worker);
+
+        for (const url of [
+            `${MOUNT}node_modules/pkg/file.mjs`,
+            `${MOUNT}resources/css/app.css`,
+            'https://cdn.example.test/library.js'
+        ]) {
+            const event = fetchEvent(request(url));
+
+            onFetch(event);
+
+            expect(event.response(), `${url} has no respondWith`).toBeUndefined()
+        }
+
+        expect(calls).toHaveLength(0);
+        expect(worker.cachePaths).toEqual([])
+    });
+
+    test('root images the production theme CSS references are served from the shell cache', async () => {
+        const
+            cache = await caches.open(worker.cacheName),
+            image = `${MOUNT}resources/images/logo/neo_logo_primary.svg`;
+
+        await cache.put(image, new Response('<svg/>', {status: 200, headers: {'content-type': 'image/svg+xml'}}));
+        globalThis.fetch = async () => {
+            throw new Error('network must not be reached for a cached shell image')
+        };
 
         const
-            event = fetchEvent(request(dataUrl)),
+            event = fetchEvent(request(image)),
             onFetch = worker.onFetch.bind(worker);
 
         onFetch(event);
 
-        const response = await event.response();
-
-        expect(await response.text()).toBe('{"l":"live"}');
-        expect(calls.find(({url}) => url === dataUrl)?.init?.cache).toBe('reload');
-        expect(response.headers.get('content-type')).toContain('application/json')
+        expect(await (await event.response()).text()).toBe('<svg/>')
     });
 
     test('a complete production asset is served from this build cache, including worker URLs with a query', async () => {
@@ -352,22 +417,35 @@ test.describe('DevIndex offline shell worker', () => {
         expect(await response.text()).toBe('app()')
     });
 
-    test('a build config stays with the build that precached it, so a partial deploy cannot mix two builds', async () => {
+    test('production config is network-first online and falls back to the complete cached build offline', async () => {
         const
             cache  = await caches.open(worker.cacheName),
             config = `${MOUNT}dist/production/neo-config.json`;
 
         await cache.put(config, new Response('{"buildId":"build-a"}', {status: 200, headers: {'content-type': 'application/json'}}));
-        globalThis.fetch = async () => new Response('{"buildId":"build-b"}', {status: 200});
+        mockNetwork({[config]: {body: {buildId: 'build-b'}, type: 'application/json'}});
 
-        const
-            event = fetchEvent(request(config)),
-            onFetch = worker.onFetch.bind(worker);
+        const onFetch = worker.onFetch.bind(worker);
 
-        onFetch(event);
+        // Online: the live config reaches the page, so it can register the new build's worker
+        const online = fetchEvent(request(config));
 
-        expect(await (await event.response()).text()).toBe('{"buildId":"build-a"}');
-        expect(worker.networkFirstPaths).toEqual(['/resources/data/'])
+        onFetch(online);
+
+        expect(JSON.parse(await (await online.response()).text()).buildId).toBe('build-b');
+
+        // Offline: the cached complete build's config answers, matching the cache's scripts
+        globalThis.fetch = async () => {
+            throw new Error('offline')
+        };
+
+        const offline = fetchEvent(request(config));
+
+        onFetch(offline);
+
+        expect(await (await offline.response()).text()).toBe('{"buildId":"build-a"}');
+        expect(worker.networkFirstPaths).toEqual([]);
+        expect(worker.cachePaths).toEqual([])
     });
 
     test('activation cleanup keeps sibling mount caches untouched', async () => {

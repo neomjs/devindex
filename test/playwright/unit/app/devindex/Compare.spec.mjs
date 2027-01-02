@@ -70,6 +70,9 @@ const samplePojos = [
 
 test.describe('DevIndex.view.compare.CompareService & Store/Model SSoT', () => {
     test('parseCompareParam deduplicates case-insensitively, trims @ prefixes, and enforces the 5-developer cap', () => {
+        expect(CompareService.normalizeLogin('  @@Alice  ')).toBe('Alice');
+        expect(CompareService.normalizeLogin(null)).toBe('');
+        expect(CompareService.seriesColors).toBeUndefined();
         expect(CompareService.parseCompareParam('?compare=@Alice,bob,alice,Carol,Dave,Eve,Frank')).toEqual([
             'Alice', 'bob', 'Carol', 'Dave', 'Eve'
         ]);
@@ -184,6 +187,7 @@ test.describe('DevIndex.view.compare.CompareService & Store/Model SSoT', () => {
             expect(mobile.chartHeight).toBe(200);
 
             expect(total.years).toEqual([2020, 2021, 2022, 2023]);
+            expect(total.series[0].color).toBeUndefined();
             expect(total.series[0].values).toEqual([400, 800, 1100, 1200]);
             // bob_coder starts in 2022, so 2020 and 2021 stay null rather than synthetic zeros
             expect(total.series[1].values).toEqual([null, null, 1800, 2200]);
@@ -377,7 +381,7 @@ test.describe('DevIndex.view.ViewportController single-address URL hydration and
         }
     });
 
-    test('RA-1 reload invariants: (a) open ?compare=a,b, add c, reload keeps a,b,c; (b) clear all, go home, reload stays home; (c) clear on /compare stays empty', () => {
+    test('single-address reload invariants: (a) open ?compare=a,b, add c, reload keeps a,b,c; (b) clear all, go home, reload stays home; (c) clear on /compare stays empty', () => {
         const addon           = Neo.ns('Neo.main.addon', true),
               main            = Neo.ns('Neo.Main', true),
               previousStorage = addon.LocalStorage,
@@ -490,11 +494,56 @@ test.describe('DevIndex.view.ViewportController single-address URL hydration and
             main.setRoute      = previousSet;
             Neo.windowConfigs  = previousConfigs
         }
+    });
+
+    test('clicking Compare in the header while on #/compare?compare=a,b preserves the active selection, while Back/Forward and Clear still update it', () => {
+        const main        = Neo.ns('Neo.Main', true),
+              previousSet = main.setRoute,
+              windowId    = 'devindex-compare-header-click-test',
+              {controller, routes, state} = createControllerStub({windowId});
+
+        try {
+            main.setRoute = payload => routes.push(payload);
+
+            // Hydrate initial selection from #/compare?compare=a,b
+            controller.onCompareRoute({}, {hashString: '/compare?compare=a,b'});
+            expect(state.compareLogins).toEqual(['a', 'b']);
+
+            // Clicking the header Compare link emits /compare with oldValue=/compare?compare=a,b -> selection MUST survive
+            controller.onCompareRoute({}, {hashString: '/compare'}, {hashString: '/compare?compare=a,b'});
+            expect(state.compareLogins).toEqual(['a', 'b']);
+            expect(routes.at(-1)).toEqual({
+                replace : true,
+                value   : '/compare?compare=a,b',
+                windowId
+            });
+
+            // Navigating to another pair and stepping Back updates state from each route
+            controller.onCompareRoute({}, {hashString: '/compare?compare=c,d'}, {hashString: '/compare?compare=a,b'});
+            expect(state.compareLogins).toEqual(['c', 'd']);
+
+            controller.onCompareRoute({}, {hashString: '/compare?compare=a,b'}, {hashString: '/compare?compare=c,d'});
+            expect(state.compareLogins).toEqual(['a', 'b']);
+
+            // Explicit clear empties compareLogins and stays empty on /compare
+            controller.onClearCompare();
+            expect(state.compareLogins).toEqual([]);
+            expect(routes.at(-1)).toEqual({
+                replace : true,
+                value   : '/compare',
+                windowId
+            });
+
+            controller.onCompareRoute({}, {hashString: '/compare'}, {hashString: '/compare?compare=a,b'});
+            expect(state.compareLogins).toEqual([])
+        } finally {
+            main.setRoute = previousSet
+        }
     })
 });
 
 test.describe('DevIndex.view.compare components', () => {
-    test('CompareTray uses store-backed Neo.list.Chip, reuses surviving chips on removal, and restores keyboard focus to adjacent chip (RA-5)', () => {
+    test('CompareTray uses store-backed Neo.list.Chip, reuses surviving chips on removal, and restores keyboard focus to adjacent chip', () => {
         const tray = Neo.create(CompareTray, {appName: 'DevIndexCompareUnitTest'});
 
         try {
@@ -584,7 +633,7 @@ test.describe('DevIndex.view.compare components', () => {
         }
     });
 
-    test('CompareContainer drops unknown logins from selection and URL once stream ends, re-enables Add, and names dropped logins (RA-2)', () => {
+    test('CompareContainer drops unknown logins from selection and URL once stream ends, re-enables Add, and names dropped logins', () => {
         const store     = Neo.create(Contributors, {autoLoad: false}),
               synced    = [],
               container = Neo.create(CompareContainer, {
@@ -641,7 +690,7 @@ test.describe('DevIndex.view.compare components', () => {
         }
     });
 
-    test('CompareContainer renders responsive SVG viewBox, updates cards incrementally, and preserves keyboard focus on card removal (RA-4 + RA-5)', () => {
+    test('CompareContainer renders responsive SVG viewBox, updates cards incrementally, and preserves keyboard focus on card removal', () => {
         const store     = Neo.create(Contributors, {autoLoad: false}),
               container = Neo.create(CompareContainer, {
                   appName      : 'DevIndexCompareUnitTest',

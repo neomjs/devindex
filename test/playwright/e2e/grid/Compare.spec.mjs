@@ -138,7 +138,7 @@ test.describe('DevIndex Head-to-Head Multi-Developer Career Comparison', () => {
         expect(errors).toEqual([])
     });
 
-    test('RA-1 single-address reload: mutating ?compare= selection survives reload, and clearing + going home stays home on reload', async ({page}) => {
+    test('single-address reload and header link: mutating ?compare= survives reload, clicking Compare in header keeps selection, and clearing + going home stays home', async ({page}) => {
         const errors = [],
               u1     = loginByRank[0],
               u2     = loginByRank[1],
@@ -164,6 +164,14 @@ test.describe('DevIndex Head-to-Head Multi-Developer Career Comparison', () => {
 
         await expect(page.locator('.compare-dev-card')).toHaveCount(3, {timeout: 15000});
         await expect(page).toHaveURL(new RegExp(`#/compare\\?compare=${u1},${u2},${u3}`, 'i'));
+
+        // Clicking "Compare" in the header while on #/compare?compare=... MUST preserve the selection and URL
+        await page.locator('.devindex-header-toolbar').getByRole('link', {name: 'Compare'}).click();
+        await expect(page).toHaveURL(new RegExp(`#/compare\\?compare=${u1},${u2},${u3}`, 'i'));
+        await expect(page.locator('.compare-dev-card')).toHaveCount(3);
+        await expect(page.locator('.compare-dev-card .compare-dev-login').nth(0)).toContainText(`@${u1}`);
+        await expect(page.locator('.compare-dev-card .compare-dev-login').nth(1)).toContainText(`@${u2}`);
+        await expect(page.locator('.compare-dev-card .compare-dev-login').nth(2)).toContainText(`@${u3}`);
 
         // Reload MUST preserve the mutated 3-developer hash rather than reverting to ?compare=u1,u2
         await page.reload();
@@ -197,7 +205,7 @@ test.describe('DevIndex Head-to-Head Multi-Developer Career Comparison', () => {
         expect(errors).toEqual([])
     });
 
-    test('RA-2 drops unknown logins from selection and URL hash once stream ends, frees Add control, and names dropped logins', async ({page}) => {
+    test('drops unknown logins from selection and URL hash once stream ends, frees Add control, and names dropped logins', async ({page}) => {
         const errors = [],
               u1     = loginByRank[0];
 
@@ -246,11 +254,11 @@ test.describe('DevIndex Head-to-Head Multi-Developer Career Comparison', () => {
         expect(errors).toEqual([])
     });
 
-    test('RA-4 renders a compact responsive SVG viewBox with legible chart height and labels at 360px mobile width', async ({page}) => {
-        const errors = [],
-              u1     = loginByRank[0],
-              u2     = loginByRank[1],
-              u3     = loginByRank[2];
+    test('360px mobile layout keeps header search button inside 356px, chart legible, and long-login tray chip close buttons unclipped', async ({page}) => {
+        const errors     = [],
+              longLogin1 = 'hc-github-team-secure-vault-core',
+              longLogin2 = 'ultimate-hosts-blacklist-bot',
+              u1         = loginByRank[0];
 
         page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
         page.on('console', msg => {
@@ -260,30 +268,105 @@ test.describe('DevIndex Head-to-Head Multi-Developer Career Comparison', () => {
         });
 
         await page.setViewportSize({width: 360, height: 800});
-        await page.goto(`/apps/devindex/?compare=${u1},${u2},${u3}`);
+        await page.goto(`/apps/devindex/?compare=${longLogin1},${longLogin2},${u1}`);
 
         await expect(page.locator('.devindex-compare-container')).toBeVisible({timeout: 30000});
         await expect(page.locator('.compare-dev-card')).toHaveCount(3, {timeout: 30000});
         await expect(page.locator('.compare-chart-svg')).toBeVisible();
         await expect(page.locator('.compare-chart-svg')).toHaveAttribute('viewBox', '0 0 340 200');
 
+        // Header toolbar fits every navigation link and the full 32px Search & Settings button within 356px
+        const headerControls = [
+            {locator: page.getByRole('link',   {name: 'DevIndex'}),                       name: 'DevIndex'},
+            {locator: page.getByRole('link',   {name: 'Compare'}),                        name: 'Compare'},
+            {locator: page.getByRole('link',   {name: 'Analytics'}),                      name: 'Analytics'},
+            {locator: page.getByRole('link',   {name: 'Ecosystem'}),                      name: 'Ecosystem'},
+            {locator: page.getByRole('link',   {name: 'Learn'}),                          name: 'Learn'},
+            {locator: page.getByRole('button', {name: 'Toggle Search & Settings panel'}), name: 'Search'}
+        ];
+
+        for (const ctrl of headerControls) {
+            const box = await ctrl.locator.boundingBox();
+            expect(box,               `360px ${ctrl.name}: boundingBox`).not.toBeNull();
+            expect(box.x,             `360px ${ctrl.name}: left >= 0`).toBeGreaterThanOrEqual(0);
+            expect(box.x + box.width, `360px ${ctrl.name}: right <= 356`).toBeLessThanOrEqual(356.5);
+            expect(box.width,         `360px ${ctrl.name}: width > 0`).toBeGreaterThan(0);
+
+            if (ctrl.name === 'Search') {
+                expect(box.width, `360px Search width >= 32`).toBeGreaterThanOrEqual(32)
+            }
+        }
+
         const metrics = await page.evaluate(() => {
-            const svg      = document.querySelector('.compare-chart-svg'),
+            const header   = document.querySelector('.devindex-header-toolbar'),
+                  svg      = document.querySelector('.compare-chart-svg'),
                   svgBox   = svg.getBoundingClientRect(),
                   xLabel   = svg.querySelector('.compare-x-label'),
                   labelBox = xLabel.getBoundingClientRect();
 
             return {
-                docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-                labelHeight: Math.round(labelBox.height * 10) / 10,
-                svgHeight  : Math.round(svgBox.height * 10) / 10,
-                svgWidth   : Math.round(svgBox.width * 10) / 10
+                docOverflow   : document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                headerOverflow: header.scrollWidth - header.clientWidth,
+                labelHeight   : Math.round(labelBox.height * 10) / 10,
+                svgHeight     : Math.round(svgBox.height * 10) / 10,
+                svgWidth      : Math.round(svgBox.width * 10) / 10
             }
         });
 
+        expect(metrics.headerOverflow).toBeLessThanOrEqual(1);
         expect(metrics.svgHeight).toBeGreaterThanOrEqual(140);
         expect(metrics.labelHeight).toBeGreaterThanOrEqual(10);
         expect(metrics.docOverflow).toBeLessThanOrEqual(1);
+
+        // Return to Home grid at 360px and verify long-login CompareTray chips ellipsize cleanly with unclipped close buttons
+        await page.locator('.compare-back-button').click();
+        await waitForGridRows(page);
+        await expect(page.locator('.devindex-compare-tray')).toBeVisible({timeout: 15000});
+        await expect(page.locator('.devindex-compare-tray .neo-chip')).toHaveCount(3);
+
+        const trayBox      = await page.locator('.devindex-compare-tray').boundingBox(),
+              actionsBox   = await page.locator('.compare-tray-actions').boundingBox(),
+              chips        = page.locator('.devindex-compare-tray .neo-chip'),
+              closeButtons = page.locator('.devindex-compare-tray .neo-chip-close-button'),
+              closeCount   = await closeButtons.count();
+
+        expect(trayBox).not.toBeNull();
+        expect(actionsBox).not.toBeNull();
+        expect(trayBox.x + trayBox.width).toBeLessThanOrEqual(360);
+        expect(closeCount).toBe(3);
+
+        for (let i = 0; i < closeCount; i++) {
+            const chipBox  = await chips.nth(i).boundingBox(),
+                  textBox  = await chips.nth(i).locator('.neo-chip-text').boundingBox(),
+                  closeBox = await closeButtons.nth(i).boundingBox();
+
+            expect(chipBox,                     `360px chip[${i}] boundingBox`).not.toBeNull();
+            expect(textBox,                     `360px chip[${i}] text boundingBox`).not.toBeNull();
+            expect(closeBox,                    `360px chip[${i}] close boundingBox`).not.toBeNull();
+            expect(chipBox.width,               `360px chip[${i}] readable width`).toBeGreaterThanOrEqual(90);
+            expect(textBox.width,               `360px chip[${i}] readable text width`).toBeGreaterThanOrEqual(50);
+            expect(chipBox.x,                   `360px chip[${i}] left >= tray left`).toBeGreaterThanOrEqual(trayBox.x);
+            expect(chipBox.x + chipBox.width,   `360px chip[${i}] right <= tray right`).toBeLessThanOrEqual(trayBox.x + trayBox.width + 0.5);
+            expect(closeBox.x,                  `360px chip[${i}] close left >= chip left`).toBeGreaterThanOrEqual(chipBox.x);
+            expect(closeBox.x + closeBox.width, `360px chip[${i}] close right <= chip right`).toBeLessThanOrEqual(chipBox.x + chipBox.width + 0.5);
+            expect(closeBox.x + closeBox.width, `360px chip[${i}] close right <= 360`).toBeLessThanOrEqual(360);
+            expect(closeBox.width,              `360px chip[${i}] close width > 0`).toBeGreaterThan(0);
+
+            // Chips sit cleanly on their own row below actions on narrow viewports with zero overlap
+            const overlapsActions = chipBox.x < actionsBox.x + actionsBox.width &&
+                                    chipBox.x + chipBox.width > actionsBox.x &&
+                                    chipBox.y < actionsBox.y + actionsBox.height &&
+                                    chipBox.y + chipBox.height > actionsBox.y;
+            expect(overlapsActions, `360px chip[${i}] must not overlap tray actions`).toBe(false)
+        }
+
+        const trayDocOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(trayDocOverflow).toBeLessThanOrEqual(1);
+
+        // Confirm the longest login's close button is clickable inside the 360px viewport
+        await closeButtons.first().click();
+        await expect(page.locator('.devindex-compare-tray .neo-chip')).toHaveCount(2);
+
         expect(errors).toEqual([])
     })
 });

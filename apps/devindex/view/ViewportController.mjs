@@ -189,10 +189,6 @@ class ViewportController extends Controller {
             if (routeLogins.join(',').toLowerCase() !== current.join(',').toLowerCase()) {
                 me.setState?.('compareLogins', routeLogins)
             }
-        } else if (oldValue?.hashString?.includes('compare=')) {
-            if (current.length > 0) {
-                me.setState?.('compareLogins', [])
-            }
         } else if (current.length > 0 && !hashString.includes('?')) {
             me.syncCompareRoute?.(current, true)
         }
@@ -490,7 +486,7 @@ class ViewportController extends Controller {
      */
     toggleCompareLogin(login) {
         let me      = this,
-            cleaned = String(login || '').trim().replace(/^@+/, ''),
+            cleaned = CompareService.normalizeLogin(login),
             lower   = cleaned.toLowerCase(),
             current = me.getState?.('compareLogins') || [];
 

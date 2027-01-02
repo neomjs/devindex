@@ -120,13 +120,23 @@
                     font-size  : 0.85rem;
                     font-weight: 500;
                     gap        : 6px;
+                    max-width  : 100%;
+                    min-width  : 0;
 
                     .compare-legend-swatch {
                         background-color: var(--devindex-compare-series-color);
                         border-radius   : 50%;
                         display         : inline-block;
+                        flex-shrink     : 0;
                         height          : 10px;
                         width           : 10px;
+                    }
+
+                    .compare-legend-name {
+                        min-width    : 0;
+                        overflow     : hidden;
+                        text-overflow: ellipsis;
+                        white-space  : nowrap;
                     }
                 }
             }

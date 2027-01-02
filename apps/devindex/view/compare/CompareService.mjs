@@ -1,8 +1,8 @@
 import Base from '../../../../node_modules/neo.mjs/src/core/Base.mjs';
 
 /**
- * @summary Aligned timeline geometry, career-span helpers, metric-leader detection, and URL query
- * parsing for DevIndex head-to-head developer career comparison.
+ * @summary Aligned timeline geometry, career-span helpers, metric-leader detection, URL query
+ * parsing, and shared selection/focus helpers for DevIndex head-to-head developer comparison.
  *
  * Operates directly on hydrated `DevIndex.model.Contributor` records retrieved via `store.get(login)`
  * so model calculated fields and `Heuristics` thresholds remain the single source of truth.
@@ -35,17 +35,6 @@ class CompareService extends Base {
          */
         maxContributors: 5,
         /**
-         * CSS custom property tokens for up to 5 distinct developer timeline series.
-         * @member {String[]} seriesColors
-         */
-        seriesColors: [
-            'var(--devindex-compare-series-1)',
-            'var(--devindex-compare-series-2)',
-            'var(--devindex-compare-series-3)',
-            'var(--devindex-compare-series-4)',
-            'var(--devindex-compare-series-5)'
-        ],
-        /**
          * @member {Boolean} singleton=true
          * @protected
          */
@@ -59,15 +48,11 @@ class CompareService extends Base {
      * @returns {{added: Boolean, atCapacity: Boolean, logins: String[]}}
      */
     addLogin(currentLogins, login) {
-        let cleaned = String(login || '').trim().replace(/^@+/, ''),
+        let cleaned = this.normalizeLogin(login),
             list    = Array.isArray(currentLogins) ? [...currentLogins] : [],
             lower   = cleaned.toLowerCase();
 
-        if (!cleaned) {
-            return {added: false, atCapacity: false, logins: list}
-        }
-
-        if (list.some(item => item.toLowerCase() === lower)) {
+        if (!cleaned || list.some(item => item.toLowerCase() === lower)) {
             return {added: false, atCapacity: false, logins: list}
         }
 
@@ -83,36 +68,23 @@ class CompareService extends Base {
     /**
      * @summary Computes the shared calendar-year X-axis, aligned per-developer series values, Y-axis ticks,
      * and responsive SVG polyline/point geometry directly from hydrated `Contributor` records.
-     * @param {Object}                     [data={}]         Timeline build options.
-     * @param {String}                     [data.metric='total'] Contribution series (`'total' | 'public' | 'commits' | 'private'`).
+     * @param {Object}                       [data={}]         Timeline build options.
+     * @param {String}                       [data.metric='total'] Contribution series (`'total' | 'public' | 'commits' | 'private'`).
      * @param {DevIndex.model.Contributor[]} [data.records=[]] Hydrated contributor records in display order.
-     * @param {String}                     [data.size='large'] Viewport size breakpoint (`'x-small' | 'small' | 'medium' | 'large'`).
+     * @param {String}                       [data.size='large'] Viewport size breakpoint (`'x-small' | 'small' | 'medium' | 'large'`).
      * @returns {Object}
      */
     buildAlignedTimeline({metric='total', records=[], size='large'}={}) {
-        let me          = this,
-            preset      = me.chartPresets[size] || me.chartPresets.large,
+        let me         = this,
+            preset     = me.chartPresets[size] || me.chartPresets.large,
             {chartHeight, chartWidth, minTickGap, padBottom, padLeft, padRight, padTop} = preset,
-            plotWidth   = chartWidth  - padLeft - padRight,
-            plotHeight  = chartHeight - padTop  - padBottom,
-            currentYear = new Date().getFullYear();
+            plotWidth  = chartWidth  - padLeft - padRight,
+            plotHeight = chartHeight - padTop  - padBottom,
+            round1     = n => Math.round(n * 10) / 10,
+            base       = {chartHeight, chartWidth, maxValue: 0, padBottom, padLeft, padRight, padTop, plotHeight, plotWidth};
 
         if (!Array.isArray(records) || records.length === 0) {
-            return {
-                chartHeight,
-                chartWidth,
-                maxValue: 0,
-                padBottom,
-                padLeft,
-                padRight,
-                padTop,
-                plotHeight,
-                plotWidth,
-                series  : [],
-                xTicks  : [],
-                yTicks  : [],
-                years   : []
-            }
+            return {...base, series: [], xTicks: [], yTicks: [], years: []}
         }
 
         let minYear = Infinity,
@@ -122,31 +94,20 @@ class CompareService extends Base {
             let firstYear = Number(record?.firstYear) || null,
                 len       = Array.isArray(record?.yearsArray) ? record.yearsArray.length : 0;
 
-            if (firstYear && firstYear > 0) {
-                if (firstYear < minYear) {
-                    minYear = firstYear
-                }
-
-                let endYear = len ? firstYear + len - 1 : firstYear;
-
-                if (endYear > maxYear) {
-                    maxYear = endYear
-                }
+            if (firstYear > 0) {
+                minYear = Math.min(minYear, firstYear);
+                maxYear = Math.max(maxYear, len ? firstYear + len - 1 : firstYear)
             }
         }
 
         if (!Number.isFinite(minYear) || !Number.isFinite(maxYear)) {
-            minYear = currentYear;
-            maxYear = currentYear
+            minYear = maxYear = new Date().getFullYear()
         }
 
-        let years = [];
+        let years    = Array.from({length: maxYear - minYear + 1}, (_, i) => minYear + i),
+            maxValue = 0;
 
-        for (let year = minYear; year <= maxYear; year++) {
-            years.push(year)
-        }
-
-        let rawSeries = records.map((record, idx) => {
+        let rawSeries = records.map(record => {
             let firstYear = Number(record?.firstYear) || null,
                 source    = me.getMetricSeries(record, metric),
                 values    = years.map(year => {
@@ -160,26 +121,17 @@ class CompareService extends Base {
                         return null
                     }
 
-                    return Number(source[offset]) || 0
+                    let val = Number(source[offset]) || 0;
+
+                    if (val > maxValue) {
+                        maxValue = val
+                    }
+
+                    return val
                 });
 
-            return {
-                color: me.seriesColors[idx % me.seriesColors.length],
-                login: record.login,
-                name : record.name || record.login,
-                values
-            }
+            return {login: record.login, name: record.name || record.login, values}
         });
-
-        let maxValue = 0;
-
-        for (let s of rawSeries) {
-            for (let v of s.values) {
-                if (v !== null && v > maxValue) {
-                    maxValue = v
-                }
-            }
-        }
 
         let scaleMax = maxValue > 0 ? maxValue : 1,
             xStep    = years.length > 1 ? plotWidth / (years.length - 1) : 0;
@@ -189,13 +141,10 @@ class CompareService extends Base {
 
             s.values.forEach((value, index) => {
                 if (value !== null) {
-                    let x = years.length > 1 ? padLeft + index * xStep : padLeft + plotWidth / 2,
-                        y = padTop + plotHeight - (value / scaleMax) * plotHeight;
-
                     points.push({
                         value,
-                        x   : Math.round(x * 10) / 10,
-                        y   : Math.round(y * 10) / 10,
+                        x   : round1(years.length > 1 ? padLeft + index * xStep : padLeft + plotWidth / 2),
+                        y   : round1(padTop + plotHeight - (value / scaleMax) * plotHeight),
                         year: years[index]
                     })
                 }
@@ -209,23 +158,19 @@ class CompareService extends Base {
         });
 
         let yTicks = [0, 0.25, 0.5, 0.75, 1].map(ratio => {
-            let value = Math.round(maxValue * ratio),
-                y     = Math.round((padTop + plotHeight - ratio * plotHeight) * 10) / 10;
+            let value = Math.round(maxValue * ratio);
 
             return {
                 label: me.formatCompactNumber(value),
                 value,
-                y
+                y    : round1(padTop + plotHeight - ratio * plotHeight)
             }
         });
 
         let xTicks = [];
 
         if (years.length === 1) {
-            xTicks.push({
-                x   : Math.round((padLeft + plotWidth / 2) * 10) / 10,
-                year: years[0]
-            })
+            xTicks.push({x: round1(padLeft + plotWidth / 2), year: years[0]})
         } else {
             let lastX  = -Infinity,
                 finalX = padLeft + plotWidth;
@@ -233,37 +178,21 @@ class CompareService extends Base {
             years.forEach((year, index) => {
                 let x = padLeft + index * xStep;
 
-                if (index === 0) {
-                    xTicks.push({x: Math.round(x * 10) / 10, year});
-                    lastX = x
-                } else if (index === years.length - 1) {
-                    xTicks.push({x: Math.round(x * 10) / 10, year})
-                } else if ((x - lastX) >= minTickGap && (finalX - x) >= minTickGap) {
-                    xTicks.push({x: Math.round(x * 10) / 10, year});
-                    lastX = x
+                if (index === 0 || index === years.length - 1 || ((x - lastX) >= minTickGap && (finalX - x) >= minTickGap)) {
+                    xTicks.push({x: round1(x), year});
+
+                    if (index !== years.length - 1) {
+                        lastX = x
+                    }
                 }
             })
         }
 
-        return {
-            chartHeight,
-            chartWidth,
-            maxValue,
-            padBottom,
-            padLeft,
-            padRight,
-            padTop,
-            plotHeight,
-            plotWidth,
-            series,
-            xTicks,
-            yTicks,
-            years
-        }
+        return {...base, maxValue, series, xTicks, yTicks, years}
     }
 
     /**
-     * @summary Builds an avatar URL sized to `size` pixels (matching `ProfileContainer#getAvatarUrl`).
+     * @summary Builds an avatar URL sized to `size` pixels.
      * @param {String|null} src       GitHub numeric avatar ID or full URL.
      * @param {Number}      [size=96] Requested pixel dimension.
      * @returns {String}
@@ -296,14 +225,8 @@ class CompareService extends Base {
     formatCompactNumber(value) {
         let n = Number(value) || 0;
 
-        if (n >= 1000000) {
-            return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M`
-        }
-
-        if (n >= 1000) {
-            return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`
-        }
-
+        if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+        if (n >= 1000)    return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
         return String(Math.round(n))
     }
 
@@ -315,11 +238,9 @@ class CompareService extends Base {
     formatCompareRoute(logins) {
         let normalized = this.parseCompareParam(Array.isArray(logins) ? logins.join(',') : '');
 
-        if (!normalized.length) {
-            return '/compare'
-        }
-
-        return `/compare?compare=${normalized.map(login => encodeURIComponent(login)).join(',')}`
+        return normalized.length
+            ? `/compare?compare=${normalized.map(login => encodeURIComponent(login)).join(',')}`
+            : '/compare'
     }
 
     /**
@@ -339,12 +260,12 @@ class CompareService extends Base {
             let count = Number(val) || 0;
 
             if (count > 0) {
-                activeYears++
-            }
+                activeYears++;
 
-            if (count >= peakContributions && count > 0) {
-                peakContributions = count;
-                peakYear          = firstYear ? firstYear + idx : null
+                if (count >= peakContributions) {
+                    peakContributions = count;
+                    peakYear          = firstYear ? firstYear + idx : null
+                }
             }
         });
 
@@ -367,9 +288,8 @@ class CompareService extends Base {
             return {}
         }
 
-        let me     = this,
-            stats  = records.map(record => me.getCareerStats(record)),
-            ranks  = records.map(record => record.initialRank ?? record.rank).filter(r => Number.isFinite(r) && r > 0);
+        let stats = records.map(record => this.getCareerStats(record)),
+            ranks = records.map(record => record.initialRank ?? record.rank).filter(r => Number.isFinite(r) && r > 0);
 
         return {
             activeYears       : Math.max(...stats.map(s => s.activeYears)),
@@ -391,19 +311,62 @@ class CompareService extends Base {
         let total = Array.isArray(record?.yearsArray) ? record.yearsArray : [],
             priv  = Array.isArray(record?.privateContributions) ? record.privateContributions : [];
 
-        if (metric === 'commits') {
-            return Array.isArray(record?.commitsArray) ? record.commitsArray : []
-        }
-
-        if (metric === 'private') {
-            return priv
-        }
-
-        if (metric === 'public') {
-            return total.map((val, idx) => Math.max(0, (Number(val) || 0) - (Number(priv[idx]) || 0)))
-        }
-
+        if (metric === 'commits') return Array.isArray(record?.commitsArray) ? record.commitsArray : [];
+        if (metric === 'private') return priv;
+        if (metric === 'public')  return total.map((val, idx) => Math.max(0, (Number(val) || 0) - (Number(priv[idx]) || 0)));
         return total
+    }
+
+    /**
+     * @summary Mutates the comparison login selection through the enclosing `ViewportController` when mounted
+     * inside a viewport, falling back to updating `component.compareLogins` directly in standalone usage.
+     * @param {Neo.component.Base}           component Component owning a `compareLogins` config.
+     * @param {'add'|'clear'|'remove'|'set'} action    Mutation operation to execute.
+     * @param {String|String[]}              [payload] Login or login list for `add`, `remove`, or `set`.
+     * @returns {*}
+     */
+    mutateLogins(component, action, payload) {
+        let me         = this,
+            controller = component?.up?.('viewport')?.getController?.();
+
+        if (action === 'add') {
+            if (controller?.addCompareLogin) return controller.addCompareLogin(payload);
+
+            let result = me.addLogin(component.compareLogins, payload);
+            if (result.added) component.compareLogins = result.logins;
+            return result
+        }
+
+        if (action === 'remove') {
+            return controller?.removeCompareLogin
+                ? controller.removeCompareLogin(payload)
+                : (component.compareLogins = me.removeLogin(component.compareLogins, payload))
+        }
+
+        if (action === 'clear') {
+            return controller?.onClearCompare ? controller.onClearCompare() : (component.compareLogins = [])
+        }
+
+        if (action === 'set') {
+            let next = me.parseCompareParam(Array.isArray(payload) ? payload.join(',') : '');
+
+            controller?.setCompareLogins?.(next);
+
+            if ((component.compareLogins?.length || 0) !== next.length) {
+                component.compareLogins = next
+            }
+
+            return next
+        }
+    }
+
+    /**
+     * @summary Trims whitespace and leading `@` prefixes from a GitHub login string.
+     * @param {String|null|undefined} login Raw GitHub login input.
+     * @returns {String}
+     */
+    normalizeLogin(login) {
+        return String(login || '').trim().replace(/^@+/, '')
     }
 
     /**
@@ -425,10 +388,9 @@ class CompareService extends Base {
 
         if (value.includes('?') || value.includes('=') || value.startsWith('#')) {
             let queryStart = value.indexOf('?'),
-                queryPart  = queryStart >= 0 ? value.slice(queryStart + 1) : value.replace(/^#/, ''),
-                params     = new URLSearchParams(queryPart);
+                queryPart  = queryStart >= 0 ? value.slice(queryStart + 1) : value.replace(/^#/, '');
 
-            value = params.get('compare') || ''
+            value = new URLSearchParams(queryPart).get('compare') || ''
         }
 
         if (!value) {
@@ -439,7 +401,7 @@ class CompareService extends Base {
             logins = [];
 
         for (let token of value.split(',')) {
-            let cleaned = token.trim().replace(/^@+/, ''),
+            let cleaned = this.normalizeLogin(token),
                 lower   = cleaned.toLowerCase();
 
             if (!cleaned || seen.has(lower)) {
@@ -464,13 +426,42 @@ class CompareService extends Base {
      * @returns {String[]}
      */
     removeLogin(currentLogins, login) {
-        let lower = String(login || '').trim().replace(/^@+/, '').toLowerCase();
+        let lower = this.normalizeLogin(login).toLowerCase();
 
-        if (!Array.isArray(currentLogins)) {
-            return []
+        return Array.isArray(currentLogins)
+            ? currentLogins.filter(item => item.toLowerCase() !== lower)
+            : []
+    }
+
+    /**
+     * @summary Restores focus to the adjacent surviving control after a removal, or to `resolveFallback()`
+     * when zero items remain, optionally awaiting an async VDOM update promise first.
+     * @param {Object}                                 options
+     * @param {Promise<*>|null}                        [options.after=null]    Optional promise to await before focusing.
+     * @param {Number}                                 options.count           Surviving item count after removal.
+     * @param {Function}                               options.focusItem       `(index, modality) => void` focusing the clamped survivor.
+     * @param {{index: Number, modality: String}|null} options.focusRequest    Captured removal slot and input modality.
+     * @param {Neo.core.Base}                          options.owner           Owning component checked for `isDestroyed`.
+     * @param {Function}                               options.resolveFallback `() => Neo.component.Base|null` invoked when `count === 0`.
+     */
+    restoreFocusAfterRemoval({after=null, count, focusItem, focusRequest, owner, resolveFallback}) {
+        if (!focusRequest) {
+            return
         }
 
-        return currentLogins.filter(item => item.toLowerCase() !== lower)
+        let apply = () => {
+            if (owner?.isDestroyed) {
+                return
+            }
+
+            if (count > 0) {
+                focusItem(Math.min(focusRequest.index, count - 1), focusRequest.modality)
+            } else {
+                resolveFallback?.()?.focus?.({modality: focusRequest.modality})
+            }
+        };
+
+        after ? after.then(apply, () => {}) : apply()
     }
 }
 

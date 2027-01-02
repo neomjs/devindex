@@ -55,7 +55,6 @@ class CompareTray extends Container {
             text     : 'Compare (0 / 5)'
         }, {
             module   : CompareChipList,
-            flex     : 1,
             listeners: {
                 chipRemove: 'up.onTrayChipRemove'
             },
@@ -92,12 +91,6 @@ class CompareTray extends Container {
     }
 
     /**
-     * Post-render focus payload waiting on `CompareChipList#createItems`.
-     * @member {{count: Number, focusRequest: {index: Number, modality: String}}|null} deferredChipFocus=null
-     * @protected
-     */
-    deferredChipFocus = null
-    /**
      * Last synced login list key used to skip redundant store writes.
      * @member {String|null} lastSyncedKey=null
      * @protected
@@ -118,21 +111,6 @@ class CompareTray extends Container {
      */
     afterSetCompareLogins(value, oldValue) {
         this.syncCompareTray()
-    }
-
-    /**
-     * @summary Restores keyboard focus once `CompareChipList` finishes updating its rendered chips.
-     * @protected
-     */
-    onChipsCreateItems() {
-        let me      = this,
-            pending = me.deferredChipFocus;
-
-        me.deferredChipFocus = null;
-
-        if (pending) {
-            me.restoreTrayFocus(pending.focusRequest, pending.count)
-        }
     }
 
     /**
@@ -164,37 +142,7 @@ class CompareTray extends Container {
             modality: modality || 'keyboard'
         };
 
-        let viewportController = me.up?.('viewport')?.getController?.();
-
-        if (viewportController?.removeCompareLogin) {
-            viewportController.removeCompareLogin(login)
-        } else {
-            me.compareLogins = CompareService.removeLogin(me.compareLogins, login)
-        }
-    }
-
-    /**
-     * @summary Restores keyboard focus to the adjacent tray chip's close button (or fallback home control if empty).
-     * @param {{index: Number, modality: String}} focusRequest Captured post-removal focus request.
-     * @param {Number}                            count        Remaining chip count after removal.
-     * @protected
-     */
-    restoreTrayFocus(focusRequest, count) {
-        let me    = this,
-            chips = me.getReference('compare-tray-chips');
-
-        if (!focusRequest || me.isDestroyed) {
-            return
-        }
-
-        if (count > 0 && chips) {
-            chips.focusCloseButton(Math.min(focusRequest.index, count - 1), focusRequest.modality)
-        } else {
-            let mainContainer = me.up?.('devindex-home-maincontainer'),
-                fallback      = mainContainer?.getReference?.('grid');
-
-            fallback?.focus?.({modality: focusRequest.modality})
-        }
+        CompareService.mutateLogins(me, 'remove', login)
     }
 
     /**
@@ -230,14 +178,16 @@ class CompareTray extends Container {
                 cls  : ['compare-tray-chip', `compare-series-${index + 1}`],
                 label: `@${login}`,
                 login
-            }));
+            })),
+            after = null;
 
             if (focusRequest) {
                 me.pendingChipFocus = null;
 
-                if (chips.mounted) {
-                    me.deferredChipFocus = {count: logins.length, focusRequest};
-                    chips.on('createItems', me.onChipsCreateItems, me, {once: true})
+                if (records.length > 0 && chips.mounted) {
+                    after = new Promise(resolve => chips.on('createItems', {fn: resolve, once: true, scope: me}))
+                } else if (me.mounted) {
+                    after = me.promiseUpdate()
                 }
             }
 
@@ -249,9 +199,14 @@ class CompareTray extends Container {
                 chips.store.data = records
             }
 
-            if (focusRequest && !chips.mounted) {
-                me.restoreTrayFocus(focusRequest, logins.length)
-            }
+            CompareService.restoreFocusAfterRemoval({
+                after,
+                count          : logins.length,
+                focusItem      : (index, modality) => chips.focusCloseButton(index, modality),
+                focusRequest,
+                owner          : me,
+                resolveFallback: () => me.up?.('devindex-home-maincontainer')?.getReference?.('grid')
+            })
         }
     }
 }

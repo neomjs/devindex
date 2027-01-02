@@ -318,11 +318,9 @@ class CompareContainer extends Container {
         let me    = this,
             group = me.getReference('compare-metric-group');
 
-        if (group?.items) {
-            group.items.forEach(btn => {
-                btn.pressed = btn.metricMode === value
-            })
-        }
+        group?.items?.forEach(btn => {
+            btn.pressed = btn.metricMode === value
+        });
 
         if (oldValue !== undefined) {
             me.renderComparison()
@@ -349,9 +347,7 @@ class CompareContainer extends Container {
             let itemCount = value.allItems?.count ?? value.count ?? 0;
 
             me.isStoreLoaded = Boolean(value.isLoaded && !value.isLoading && !value.isStreaming && itemCount > 0);
-
             value.on('load', me.onStoreLoad, me);
-
             me.renderComparison()
         } else {
             me.isStoreLoaded = false
@@ -377,79 +373,37 @@ class CompareContainer extends Container {
      * @protected
      */
     buildChartChildren(timeline) {
-        let me          = this,
-            metric      = me.metricMode || 'total',
+        let metric      = this.metricMode || 'total',
             {chartHeight, chartWidth, padLeft, padRight, series, xTicks, yTicks, years} = timeline,
             metricLabel = CompareContainer.metricOptions.find(opt => opt.value === metric)?.label || 'Total',
-            svgChildren = [];
+            svgChildren = [
+                ...yTicks.flatMap(tick => [
+                    {tag: 'line', cls: ['compare-grid-line'], x1: padLeft, x2: chartWidth - padRight, y1: tick.y, y2: tick.y},
+                    {tag: 'text', cls: ['compare-axis-label', 'compare-y-label'], 'dominant-baseline': 'middle', 'text-anchor': 'end', text: tick.label, x: padLeft - 8, y: tick.y}
+                ]),
+                ...xTicks.map(tick => ({
+                    tag: 'text', cls: ['compare-axis-label', 'compare-x-label'], 'text-anchor': 'middle', text: String(tick.year), x: tick.x, y: chartHeight - 8
+                })),
+                ...series.flatMap((s, idx) => {
+                    let seriesCls = `compare-series-${idx + 1}`,
+                        nodes     = [];
 
-        // Horizontal gridlines & Y-axis labels
-        yTicks.forEach(tick => {
-            svgChildren.push({
-                tag: 'line',
-                cls: ['compare-grid-line'],
-                x1 : padLeft,
-                x2 : chartWidth - padRight,
-                y1 : tick.y,
-                y2 : tick.y
-            });
-            svgChildren.push({
-                tag                : 'text',
-                cls                : ['compare-axis-label', 'compare-y-label'],
-                'dominant-baseline': 'middle',
-                'text-anchor'      : 'end',
-                text               : tick.label,
-                x                  : padLeft - 8,
-                y                  : tick.y
-            })
-        });
+                    if (s.pathD && s.points.length > 1) {
+                        nodes.push({tag: 'path', cls: ['compare-series-line', seriesCls], d: s.pathD, fill: 'none'})
+                    }
 
-        // X-axis year ticks
-        xTicks.forEach(tick => {
-            svgChildren.push({
-                tag          : 'text',
-                cls          : ['compare-axis-label', 'compare-x-label'],
-                'text-anchor': 'middle',
-                text         : String(tick.year),
-                x            : tick.x,
-                y            : chartHeight - 8
-            })
-        });
+                    s.points.forEach(pt => nodes.push({
+                        tag: 'circle',
+                        cls: ['compare-series-point', seriesCls],
+                        cx : pt.x,
+                        cy : pt.y,
+                        r  : 3.5,
+                        cn : [{tag: 'title', text: `@${s.login} · ${pt.year}: ${pt.value.toLocaleString('en-US')} ${metricLabel.toLowerCase()}`}]
+                    }));
 
-        // Series paths + markers
-        series.forEach((s, idx) => {
-            if (s.pathD && s.points.length > 1) {
-                svgChildren.push({
-                    tag : 'path',
-                    cls : ['compare-series-line', `compare-series-${idx + 1}`],
-                    d   : s.pathD,
-                    fill: 'none'
+                    return nodes
                 })
-            }
-
-            s.points.forEach(pt => {
-                svgChildren.push({
-                    tag: 'circle',
-                    cls: ['compare-series-point', `compare-series-${idx + 1}`],
-                    cx : pt.x,
-                    cy : pt.y,
-                    r  : 3.5,
-                    cn : [{
-                        tag : 'title',
-                        text: `@${s.login} · ${pt.year}: ${pt.value.toLocaleString('en-US')} ${metricLabel.toLowerCase()}`
-                    }]
-                })
-            })
-        });
-
-        let legendItems = series.map((s, idx) => ({
-            tag: 'div',
-            cls: ['compare-legend-item', `compare-series-${idx + 1}`],
-            cn : [
-                {tag: 'span', cls: ['compare-legend-swatch']},
-                {tag: 'span', cls: ['compare-legend-name'], text: `@${s.login}`}
-            ]
-        }));
+            ];
 
         return [{
             tag: 'div',
@@ -461,7 +415,14 @@ class CompareContainer extends Container {
             }, {
                 tag: 'div',
                 cls: ['compare-chart-legend'],
-                cn : legendItems
+                cn : series.map((s, idx) => ({
+                    tag: 'div',
+                    cls: ['compare-legend-item', `compare-series-${idx + 1}`],
+                    cn : [
+                        {tag: 'span', cls: ['compare-legend-swatch']},
+                        {tag: 'span', cls: ['compare-legend-name'], text: `@${s.login}`}
+                    ]
+                }))
             }]
         }, {
             tag         : 'svg',
@@ -475,8 +436,7 @@ class CompareContainer extends Container {
     }
 
     /**
-     * @summary Builds one side-by-side developer card config for `CompareContainer#cards-grid` directly
-     * from a hydrated `DevIndex.model.Contributor` record.
+     * @summary Builds one side-by-side developer card config directly from a hydrated `Contributor` record.
      * @param {Object}                     data         Developer card rendering parameters.
      * @param {Number}                     data.index   Zero-based series index (0..4) selecting the color token.
      * @param {Object}                     data.leaders Best metric values across the active comparison set.
@@ -539,17 +499,12 @@ class CompareContainer extends Container {
                 ntype: 'component',
                 cls  : ['compare-dev-metrics'],
                 flex : 'none',
-                vdom : {
-                    tag: 'dl',
-                    cn : me.buildMetricsVdom(record, leaders)
-                }
+                vdom : {tag: 'dl', cn: me.buildMetricsVdom(record, leaders)}
             }, {
                 ntype: 'component',
                 cls  : ['compare-dev-heuristics'],
                 flex : 'none',
-                vdom : {
-                    cn: me.buildHeuristicsVdom(record)
-                }
+                vdom : {cn: me.buildHeuristicsVdom(record)}
             }]
         }
     }
@@ -565,23 +520,13 @@ class CompareContainer extends Container {
             badges   = Heuristics.getBadges(h),
             hReadout = h ? `v:${Math.round(h.v || 0)} · a:${Number(h.a || 0).toFixed(1)}× · c:${Math.round(h.c || 0)}y` : '—',
             pills    = badges.length
-                ? badges.map(badge => ({
-                    tag  : 'span',
-                    cls  : ['compare-heuristic-pill', badge.cls],
-                    text : `${badge.icon} ${badge.label}`,
-                    title: badge.title
-                }))
+                ? badges.map(badge => ({tag: 'span', cls: ['compare-heuristic-pill', badge.cls], text: `${badge.icon} ${badge.label}`, title: badge.title}))
                 : [{tag: 'span', cls: ['compare-metric-muted'], text: 'No heuristic flags'}];
 
-        return [{
-            tag : 'div',
-            cls : ['compare-heuristics-label'],
-            text: `Heuristics (${hReadout})`
-        }, {
-            tag: 'div',
-            cls: ['compare-heuristics-pills'],
-            cn : pills
-        }]
+        return [
+            {tag: 'div', cls: ['compare-heuristics-label'], text: `Heuristics (${hReadout})`},
+            {tag: 'div', cls: ['compare-heuristics-pills'], cn: pills}
+        ]
     }
 
     /**
@@ -601,57 +546,24 @@ class CompareContainer extends Container {
             topRepoName = Array.isArray(record.topRepo) ? record.topRepo[0] : null,
             topRepoCnt  = record.topRepoCount || 0,
             fmt         = n => Number(n || 0).toLocaleString('en-US'),
-            isLeader    = (key, val) => leaders[key] !== undefined && leaders[key] !== null && val === leaders[key] && val > 0;
+            isLeader    = (key, val) => leaders[key] !== undefined && leaders[key] !== null && val === leaders[key] && val > 0,
+            rows        = [
+                ['Global Rank',    isLeader('rank', rank),                              rank ? `#${fmt(rank)}` : '—'],
+                ['Lifetime Total', isLeader('totalContributions', total),               fmt(total)],
+                ['Peak Year',      isLeader('peakContributions', stats.peakContributions), stats.peakYear ? `${stats.peakYear} (${fmt(stats.peakContributions)})` : '—'],
+                ['Active Span',    isLeader('activeYears', stats.activeYears),          `${stats.activeSpan} (${stats.activeYears}y)`],
+                ['Commit Ratio',   isLeader('commitRatio', commitRatio),                `${commitRatio.toFixed(1)}%`],
+                ['Private Share',  false,                                               `${privRatio.toFixed(1)}%`],
+                ['Followers',      isLeader('followers', followers),                    fmt(followers)],
+                ['Top Repo',       false,                                               topRepoName ? `${topRepoName} (${fmt(topRepoCnt)})` : '—']
+            ];
 
-        let rows = [
-            {
-                label : 'Global Rank',
-                leader: isLeader('rank', rank),
-                value : rank ? `#${fmt(rank)}` : '—'
-            },
-            {
-                label : 'Lifetime Total',
-                leader: isLeader('totalContributions', total),
-                value : fmt(total)
-            },
-            {
-                label : 'Peak Year',
-                leader: isLeader('peakContributions', stats.peakContributions),
-                value : stats.peakYear ? `${stats.peakYear} (${fmt(stats.peakContributions)})` : '—'
-            },
-            {
-                label : 'Active Span',
-                leader: isLeader('activeYears', stats.activeYears),
-                value : `${stats.activeSpan} (${stats.activeYears}y)`
-            },
-            {
-                label : 'Commit Ratio',
-                leader: isLeader('commitRatio', commitRatio),
-                value : `${commitRatio.toFixed(1)}%`
-            },
-            {
-                label : 'Private Share',
-                leader: false,
-                value : `${privRatio.toFixed(1)}%`
-            },
-            {
-                label : 'Followers',
-                leader: isLeader('followers', followers),
-                value : fmt(followers)
-            },
-            {
-                label : 'Top Repo',
-                leader: false,
-                value : topRepoName ? `${topRepoName} (${fmt(topRepoCnt)})` : '—'
-            }
-        ];
-
-        return rows.map(row => ({
+        return rows.map(([label, leader, value]) => ({
             tag: 'div',
-            cls: row.leader ? ['compare-metric-row', 'is-leader'] : ['compare-metric-row'],
+            cls: leader ? ['compare-metric-row', 'is-leader'] : ['compare-metric-row'],
             cn : [
-                {tag: 'dt', cls: ['compare-metric-label'], text: row.label},
-                {tag: 'dd', cls: ['compare-metric-value'], text: row.value}
+                {tag: 'dt', cls: ['compare-metric-label'], text: label},
+                {tag: 'dd', cls: ['compare-metric-value'], text: value}
             ]
         }))
     }
@@ -684,19 +596,7 @@ class CompareContainer extends Container {
 
         let width = Neo.windowConfigs?.[me.windowId]?.viewportWidth || Neo.config.viewportWidth || 1280;
 
-        if (width <= 640) {
-            return 'x-small'
-        }
-
-        if (width <= 1024) {
-            return 'small'
-        }
-
-        if (width <= 1296) {
-            return 'medium'
-        }
-
-        return 'large'
+        return width <= 640 ? 'x-small' : width <= 1024 ? 'small' : width <= 1296 ? 'medium' : 'large'
     }
 
     /**
@@ -729,24 +629,6 @@ class CompareContainer extends Container {
 
         me.isStoreLoaded = true;
         me.renderComparison()
-    }
-
-    /**
-     * @summary Drops unknown logins from both shared state and the URL hash once the stream has completed.
-     * @param {String[]} validLogins Canonical valid logins resolved from the store.
-     * @protected
-     */
-    pruneCompareLogins(validLogins) {
-        let me                 = this,
-            viewportController = me.up?.('viewport')?.getController?.();
-
-        if (viewportController?.setCompareLogins) {
-            viewportController.setCompareLogins(validLogins)
-        }
-
-        if ((me.compareLogins?.length || 0) !== validLogins.length) {
-            me.compareLogins = validLogins
-        }
     }
 
     /**
@@ -789,7 +671,7 @@ class CompareContainer extends Container {
 
         if (me.isStoreLoaded && missing.length > 0) {
             me.droppedLogins = missing;
-            me.pruneCompareLogins(records.map(record => record.login));
+            CompareService.mutateLogins(me, 'set', records.map(record => record.login));
             return
         }
 
@@ -816,25 +698,15 @@ class CompareContainer extends Container {
         let leaders = CompareService.getMetricLeaders(records),
             atCap   = logins.length >= CompareService.maxContributors;
 
-        if (addBtn) {
-            addBtn.disabled = atCap
-        }
-
-        if (addField) {
-            addField.disabled = atCap
-        }
-
-        if (clearBtn) {
-            clearBtn.disabled = logins.length === 0
-        }
+        if (addBtn)   addBtn.disabled   = atCap;
+        if (addField) addField.disabled = atCap;
+        if (clearBtn) clearBtn.disabled = logins.length === 0;
 
         if (notice) {
             if (me.isStoreLoaded && me.droppedLogins.length > 0) {
-                let names = me.droppedLogins.map(login => `@${login}`).join(', ');
-
                 notice.set({
                     hidden: false,
-                    text  : `Not found in the DevIndex index and removed from comparison: ${names}.`
+                    text  : `Not found in the DevIndex index and removed from comparison: ${me.droppedLogins.map(login => `@${login}`).join(', ')}.`
                 })
             } else {
                 notice.hidden = true
@@ -842,16 +714,16 @@ class CompareContainer extends Container {
         }
 
         if (records.length === 0) {
+            let loading = Boolean(logins.length && !me.isStoreLoaded);
+
             subtitle.text = 'Select 2 to 5 developers to compare multi-year contribution trajectories and heuristics.';
 
             if (emptyTitle) {
-                emptyTitle.text = logins.length && !me.isStoreLoaded
-                    ? 'Loading contributors…'
-                    : 'Pick 2 to 5 developers to compare'
+                emptyTitle.text = loading ? 'Loading contributors…' : 'Pick 2 to 5 developers to compare'
             }
 
             if (emptyText) {
-                emptyText.text = logins.length && !me.isStoreLoaded
+                emptyText.text = loading
                     ? 'Resolving requested developers from the DevIndex dataset.'
                     : 'Open any developer profile in the Grid and click "Add to Compare", or enter a GitHub login above.'
             }
@@ -860,26 +732,18 @@ class CompareContainer extends Container {
             chartCard.hidden  = true;
             cardsGrid.hidden  = true;
             cardsGrid.removeAll();
-            me.scheduleFocusRestore(focusRequest, me.mounted ? me.promiseUpdate() : null);
+            me.restoreFocus(focusRequest, me.mounted ? me.promiseUpdate() : null);
             return
         }
 
         let timeline = CompareService.buildAlignedTimeline({metric, records, size: chartSize}),
-            spanText = timeline.years.length
-                ? ` · aligned ${timeline.years[0]}–${timeline.years[timeline.years.length - 1]}`
-                : '';
+            spanText = timeline.years.length ? ` · aligned ${timeline.years[0]}–${timeline.years[timeline.years.length - 1]}` : '';
 
         subtitle.text = `${records.length} of ${CompareService.maxContributors} developers${spanText}`;
 
         if (records.length === 1) {
-            if (emptyTitle) {
-                emptyTitle.text = `Comparing @${records[0].login} — add at least 1 more developer`
-            }
-
-            if (emptyText) {
-                emptyText.text = 'Add up to 4 more developers using the search box above or from the Grid profile panel.'
-            }
-
+            if (emptyTitle) emptyTitle.text = `Comparing @${records[0].login} — add at least 1 more developer`;
+            if (emptyText)  emptyText.text  = 'Add up to 4 more developers using the search box above or from the Grid profile panel.';
             emptyState.hidden = false
         } else {
             emptyState.hidden = true
@@ -889,56 +753,27 @@ class CompareContainer extends Container {
         chartCard.hidden  = false;
         chartCard.update();
 
-        me.scheduleFocusRestore(focusRequest, me.syncDeveloperCards(records, leaders))
+        me.restoreFocus(focusRequest, me.syncDeveloperCards(records, leaders))
     }
 
     /**
-     * @summary Moves keyboard focus to the adjacent card's remove button, or to the quick-add input when no cards remain.
-     * @param {{index: Number, modality: String}|null} focusRequest Captured post-removal focus request.
+     * @summary Delegates post-removal focus restoration to {@link CompareService#restoreFocusAfterRemoval}.
+     * @param {{index: Number, modality: String}|null} focusRequest Captured removal slot and input modality.
+     * @param {Promise<*>|null}                        after        Optional VDOM update promise to await.
      * @protected
      */
-    restoreFocusAfterRemove(focusRequest) {
-        let me = this;
+    restoreFocus(focusRequest, after) {
+        let me        = this,
+            cardsGrid = me.getReference('compare-cards-grid');
 
-        if (!focusRequest || me.isDestroyed) {
-            return
-        }
-
-        let cardsGrid = me.getReference('compare-cards-grid'),
-            cards     = cardsGrid?.items || [],
-            target;
-
-        if (cards.length > 0) {
-            let targetCard = cards[Math.min(focusRequest.index, cards.length - 1)];
-
-            target = targetCard?.down?.({isCompareRemoveButton: true}) || null
-        } else {
-            target = me.getReference('compare-add-field')
-        }
-
-        target?.focus?.({modality: focusRequest.modality})
-    }
-
-    /**
-     * @summary Defers focus restoration until `updatePromise` settles when mounted, or runs immediately in headless tests.
-     * @param {{index: Number, modality: String}|null} focusRequest  Captured post-removal focus request.
-     * @param {Promise<*>|null}                        updatePromise Optional pending VDOM update promise.
-     * @protected
-     */
-    scheduleFocusRestore(focusRequest, updatePromise) {
-        let me = this;
-
-        if (!focusRequest) {
-            return
-        }
-
-        if (updatePromise) {
-            updatePromise.then(() => {
-                me.restoreFocusAfterRemove(focusRequest)
-            }, () => {})
-        } else {
-            me.restoreFocusAfterRemove(focusRequest)
-        }
+        CompareService.restoreFocusAfterRemoval({
+            after,
+            count          : cardsGrid?.items?.length || 0,
+            focusItem      : (index, modality) => cardsGrid.items[index]?.down?.({isCompareRemoveButton: true})?.focus?.({modality}),
+            focusRequest,
+            owner          : me,
+            resolveFallback: () => me.getReference('compare-add-field')
+        })
     }
 
     /**
@@ -956,7 +791,6 @@ class CompareContainer extends Container {
             existing  = new Map(),
             wasHidden = cardsGrid.hidden;
 
-        // 1. Remove only departed cards, leaving surviving card instances and DOM nodes untouched
         for (let i = cardsGrid.items.length - 1; i >= 0; i--) {
             let card = cardsGrid.items[i],
                 key  = card?.compareLogin?.toLowerCase();
@@ -968,7 +802,6 @@ class CompareContainer extends Container {
             }
         }
 
-        // 2. Update surviving cards in place and insert only newly added cards
         records.forEach((record, index) => {
             let key  = record.login.toLowerCase(),
                 card = existing.get(key);
@@ -985,16 +818,8 @@ class CompareContainer extends Container {
                 NeoArray.add(nextCls, `compare-series-${index + 1}`);
                 card.setSilent({cls: nextCls});
 
-                let metricsComp    = card.items?.[1],
-                    heuristicsComp = card.items?.[2];
-
-                if (metricsComp?.vdom) {
-                    metricsComp.vdom.cn = me.buildMetricsVdom(record, leaders)
-                }
-
-                if (heuristicsComp?.vdom) {
-                    heuristicsComp.vdom.cn = me.buildHeuristicsVdom(record)
-                }
+                if (card.items?.[1]?.vdom) card.items[1].vdom.cn = me.buildMetricsVdom(record, leaders);
+                if (card.items?.[2]?.vdom) card.items[2].vdom.cn = me.buildHeuristicsVdom(record)
             } else {
                 cardsGrid.insert(index, me.buildDeveloperCard({index, leaders, record}), true)
             }

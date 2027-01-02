@@ -23,7 +23,7 @@ class CompareController extends Controller {
     onAddLoginClick() {
         let me    = this,
             field = me.getReference('compare-add-field'),
-            login = String(field?.value || '').trim().replace(/^@+/, '');
+            login = CompareService.normalizeLogin(field?.value);
 
         if (!login) {
             return
@@ -31,24 +31,10 @@ class CompareController extends Controller {
 
         me.component.droppedLogins = [];
 
-        let viewportController = me.component.up('viewport')?.getController();
+        let result = CompareService.mutateLogins(me.component, 'add', login);
 
-        if (viewportController?.addCompareLogin) {
-            let result = viewportController.addCompareLogin(login);
-
-            if (result.added && field) {
-                field.value = ''
-            }
-        } else {
-            let result = CompareService.addLogin(me.component.compareLogins, login);
-
-            if (result.added) {
-                me.component.compareLogins = result.logins;
-
-                if (field) {
-                    field.value = ''
-                }
-            }
+        if (result?.added && field) {
+            field.value = ''
         }
     }
 
@@ -67,8 +53,7 @@ class CompareController extends Controller {
      * @param {Object} [data] Button click event payload.
      */
     onClearCompareClick(data) {
-        let me                 = this,
-            viewportController = me.component.up('viewport')?.getController();
+        let me = this;
 
         me.component.droppedLogins = [];
 
@@ -76,11 +61,7 @@ class CompareController extends Controller {
             me.component.pendingFocusAfterRemove = {index: 0, modality: 'keyboard'}
         }
 
-        if (viewportController?.onClearCompare) {
-            viewportController.onClearCompare()
-        } else {
-            me.component.compareLogins = []
-        }
+        CompareService.mutateLogins(me.component, 'clear')
     }
 
     /**
@@ -108,24 +89,16 @@ class CompareController extends Controller {
             return
         }
 
-        let cardsGrid    = me.getReference('compare-cards-grid'),
-            cards        = cardsGrid?.items || [],
+        let cards        = me.getReference('compare-cards-grid')?.items || [],
             lower        = login.toLowerCase(),
-            removedIndex = cards.findIndex(card => card.compareLogin?.toLowerCase() === lower),
-            modality     = data?.detail === 0 ? 'keyboard' : 'pointer';
+            removedIndex = cards.findIndex(card => card.compareLogin?.toLowerCase() === lower);
 
         me.component.pendingFocusAfterRemove = {
-            index: removedIndex >= 0 ? removedIndex : 0,
-            modality
+            index   : removedIndex >= 0 ? removedIndex : 0,
+            modality: data?.detail === 0 ? 'keyboard' : 'pointer'
         };
 
-        let viewportController = me.component.up('viewport')?.getController();
-
-        if (viewportController?.removeCompareLogin) {
-            viewportController.removeCompareLogin(login)
-        } else {
-            me.component.compareLogins = CompareService.removeLogin(me.component.compareLogins, login)
-        }
+        CompareService.mutateLogins(me.component, 'remove', login)
     }
 }
 

@@ -56,10 +56,10 @@ class Viewport extends BaseViewport {
             layout   : {ntype: 'card', activeIndex: null},
             reference: 'main-content',
             items    : [
-                {module: () => import('./home/MainContainer.mjs')},
+                {module: () => import('./home/MainContainer.mjs'), reference: 'home-view'},
                 {module: () => import('./learn/MainContainer.mjs')},
                 {module: () => import('./analytics/CountryAnalyticsContainer.mjs')},
-                {module: () => import('./analytics/EcosystemExplorerContainer.mjs')},
+                {module: () => import('./analytics/EcosystemExplorerContainer.mjs'), reference: 'ecosystem-view'},
                 {module: () => import('./compare/CompareContainer.mjs'), reference: 'compare-view'}
             ]
         }],

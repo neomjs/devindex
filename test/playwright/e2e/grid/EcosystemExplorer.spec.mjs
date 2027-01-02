@@ -489,4 +489,398 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
             await context.close()
         }
     });
+
+    test('keyboard-only org Enter & repo Space focus active filter pills, second press clears without opening Join Discord, and return restores row focus also after a sort', async ({browser}) => {
+        const context       = await browser.newContext({viewport: {width: 1440, height: 900}}),
+              page          = await context.newPage(),
+              consoleErrors = [],
+              openedPages   = [],
+              pageErrors    = [];
+
+        page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()) });
+        page.on('pageerror', err => pageErrors.push(err.message));
+        context.on('page', newPage => openedPages.push(newPage.url()));
+
+        const tabUntil = async (predicate, maxSteps = 40) => {
+            for (let step = 0; step < maxSteps; step++) {
+                await page.keyboard.press('Tab');
+                const matched = await page.evaluate(predicate);
+
+                if (matched) {
+                    return matched
+                }
+            }
+
+            return null
+        };
+
+        try {
+            await page.goto('/apps/devindex/#/ecosystem');
+
+            const explorer   = page.locator('.devindex-ecosystem-explorer'),
+                  orgsPanel  = explorer.locator('.devindex-ecosystem-panel').nth(0),
+                  reposPanel = explorer.locator('.devindex-ecosystem-panel').nth(1),
+                  orgsGrid   = orgsPanel.locator('.devindex-eco-grid'),
+                  reposGrid  = reposPanel.locator('.devindex-eco-grid');
+
+            await expect(explorer.locator('.devindex-eco-stat-value').nth(0))
+                .toHaveText(numberFormatter.format(datasetStats.total), {timeout: 30000});
+            await expect(orgsGrid.locator('button.devindex-eco-filter-trigger').first()).toBeVisible({timeout: 15000});
+            await expect(reposGrid.locator('button.devindex-eco-filter-trigger').first()).toBeVisible({timeout: 15000});
+
+            // Walk Tab through HeaderToolbar including "Join Discord" into the first organization button
+            await page.getByRole('link', {exact: true, name: 'DevIndex'}).focus();
+
+            const passedDiscord = await tabUntil(() => document.activeElement?.getAttribute('aria-label') === 'Join Discord', 20);
+            expect(passedDiscord, 'Header Tab walk must pass through Join Discord').toBe(true);
+
+            const focusedOrgLogin = await tabUntil(() => {
+                const active = document.activeElement;
+
+                if (active?.matches('button.devindex-eco-filter-trigger.devindex-eco-org-cell')) {
+                    return active.querySelector('.devindex-eco-org-login')?.textContent?.trim() || null
+                }
+
+                return null
+            }, 30);
+
+            expect(focusedOrgLogin, 'Tab from Join Discord must reach an organization filter button').toBeTruthy();
+
+            // AC-1: Press Enter -> /home opens filtered by org AND focus lands on organization-filter-pill (never Join Discord)
+            await page.keyboard.press('Enter');
+            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+
+            const filterToolbar    = page.locator('.devindex-active-filter-toolbar'),
+                  orgPill          = filterToolbar.getByRole('button', {name: `Clear organization filter: ${focusedOrgLogin}`}),
+                  visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/}),
+                  expectedOrgCount = datasetStats.orgCounts.get(focusedOrgLogin.toLowerCase()).count;
+
+            await expect(orgPill).toBeVisible({timeout: 15000});
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(expectedOrgCount)}`, {timeout: 15000});
+            await expect(orgPill).toBeFocused({timeout: 10000});
+
+            // Second Enter clears the filter and opens nothing else (especially not Discord)
+            await page.keyboard.press('Enter');
+            await expect(filterToolbar).toBeHidden({timeout: 10000});
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(datasetStats.total)}`, {timeout: 15000});
+            await expect(page.locator('[aria-label="Join Discord"]')).not.toBeFocused();
+            expect(openedPages).toEqual([]);
+
+            // AC-3: Return to /ecosystem via keyboard (Tab to Ecosystem nav link + Enter) -> focus stands on chosen org row
+            await page.getByRole('link', {exact: true, name: 'DevIndex'}).focus();
+
+            const onEcosystemLink = await tabUntil(() => document.activeElement?.getAttribute('href') === '#/ecosystem', 10);
+            expect(onEcosystemLink, 'Tab must reach Ecosystem header link').toBe(true);
+
+            await page.keyboard.press('Enter');
+            await expect(page).toHaveURL(/#\/ecosystem$/, {timeout: 15000});
+            await expect(orgsGrid.getByRole('button', {name: `Filter leaderboard by organization ${focusedOrgLogin}`}))
+                .toBeFocused({timeout: 10000});
+
+            // AC-3 after a sort: sort Organizations grid by Organization ASC via keyboard, pick the 2nd sorted org with Enter,
+            // verify pill focus, then return via ActiveFilterToolbar "Ecosystem Explorer" link with Enter -> focus stands on that sorted org
+            const orgColHeader = orgsGrid.getByRole('columnheader', {name: 'Organization'});
+            await orgColHeader.focus();
+            await page.keyboard.press('Enter');
+            await expect(orgColHeader).toHaveAttribute('aria-sort', 'ascending', {timeout: 10000});
+            await expect(orgsGrid.locator('.devindex-eco-org-login').first()).not.toHaveText(focusedOrgLogin, {timeout: 10000});
+
+            // Tab past remaining headers and the 1st sorted org button to the 2nd sorted org button
+            let orgButtonsSeen = 0,
+                sortedOrgLogin = null;
+
+            for (let step = 0; step < 30; step++) {
+                await page.keyboard.press('Tab');
+
+                const login = await page.evaluate(() => {
+                    const active = document.activeElement;
+
+                    if (active?.matches('button.devindex-eco-filter-trigger.devindex-eco-org-cell')) {
+                        return active.querySelector('.devindex-eco-org-login')?.textContent?.trim() || null
+                    }
+
+                    return null
+                });
+
+                if (login) {
+                    orgButtonsSeen++;
+
+                    if (orgButtonsSeen === 2) {
+                        sortedOrgLogin = login;
+                        break
+                    }
+                }
+            }
+
+            expect(sortedOrgLogin, 'Tab must reach the 2nd sorted organization button').toBeTruthy();
+
+            await page.keyboard.press('Enter');
+            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+
+            const sortedOrgPill = filterToolbar.getByRole('button', {name: `Clear organization filter: ${sortedOrgLogin}`});
+            await expect(sortedOrgPill).toBeVisible({timeout: 15000});
+            await expect(sortedOrgPill).toBeFocused({timeout: 10000});
+
+            // Tab from active pill to "Ecosystem Explorer" button and press Enter
+            const onBackToEcoBtn = await tabUntil(() => document.activeElement?.classList.contains('devindex-filter-explorer-link'), 5);
+            expect(onBackToEcoBtn, 'Tab from pill must reach Ecosystem Explorer link').toBe(true);
+
+            await page.keyboard.press('Enter');
+            await expect(page).toHaveURL(/#\/ecosystem$/, {timeout: 15000});
+            await expect(orgsGrid.getByRole('button', {name: `Filter leaderboard by organization ${sortedOrgLogin}`}))
+                .toBeFocused({timeout: 10000});
+
+            // AC-2 + AC-3 after a sort for Top Repositories with Space:
+            const repoColHeader    = reposGrid.getByRole('columnheader', {name: 'Repository'}),
+                  defaultFirstRepo = await reposGrid.locator('button.devindex-eco-filter-trigger.devindex-eco-repo-cell').first().evaluate(el => {
+                      const owner = el.querySelector('.devindex-eco-repo-owner')?.textContent?.trim() || '',
+                            name  = el.querySelector('.devindex-eco-repo-name')?.textContent?.trim()  || '';
+
+                      return `${owner}${name}`
+                  });
+
+            await repoColHeader.focus();
+            await page.keyboard.press('Enter');
+            await expect(repoColHeader).toHaveAttribute('aria-sort', 'ascending', {timeout: 10000});
+            await expect(reposGrid.locator('button.devindex-eco-filter-trigger.devindex-eco-repo-cell').first())
+                .not.toHaveAttribute('aria-label', `Filter leaderboard by repository ${defaultFirstRepo}`, {timeout: 10000});
+
+            let repoButtonsSeen = 0,
+                sortedRepoSlug  = null;
+
+            for (let step = 0; step < 30; step++) {
+                await page.keyboard.press('Tab');
+
+                const slug = await page.evaluate(() => {
+                    const active = document.activeElement;
+
+                    if (active?.matches('button.devindex-eco-filter-trigger.devindex-eco-repo-cell')) {
+                        const owner = active.querySelector('.devindex-eco-repo-owner')?.textContent?.trim() || '',
+                              name  = active.querySelector('.devindex-eco-repo-name')?.textContent?.trim()  || '';
+
+                        return `${owner}${name}`
+                    }
+
+                    return null
+                });
+
+                if (slug) {
+                    repoButtonsSeen++;
+
+                    if (repoButtonsSeen === 2) {
+                        sortedRepoSlug = slug;
+                        break
+                    }
+                }
+            }
+
+            expect(sortedRepoSlug, 'Tab must reach the 2nd sorted repository button').toBeTruthy();
+
+            // Press Space -> /home opens filtered by topRepo AND focus lands on top-repo-filter-pill
+            await page.keyboard.press('Space');
+            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+
+            const repoPill          = filterToolbar.getByRole('button', {name: `Clear top repository filter: ${sortedRepoSlug}`}),
+                  expectedRepoCount = datasetStats.repoCounts.get(sortedRepoSlug.toLowerCase()).count;
+
+            await expect(repoPill).toBeVisible({timeout: 15000});
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(expectedRepoCount)}`, {timeout: 15000});
+            await expect(repoPill).toBeFocused({timeout: 10000});
+
+            // Second Space clears the repository filter and opens nothing else
+            await page.keyboard.press('Space');
+            await expect(filterToolbar).toBeHidden({timeout: 10000});
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(datasetStats.total)}`, {timeout: 15000});
+            await expect(page.locator('[aria-label="Join Discord"]')).not.toBeFocused();
+            expect(openedPages).toEqual([]);
+
+            // Return via browser back -> focus stands on the chosen sorted repository row
+            await page.goBack();
+            await expect(page).toHaveURL(/#\/ecosystem$/, {timeout: 15000});
+            await expect(reposGrid.getByRole('button', {name: `Filter leaderboard by repository ${sortedRepoSlug}`}))
+                .toBeFocused({timeout: 10000});
+
+            expect(openedPages).toEqual([]);
+            expect(pageErrors).toEqual([]);
+            expect(consoleErrors).toEqual([])
+        } finally {
+            await context.close()
+        }
+    });
+
+    test('mouse navigation does not focus filter pills on /home or restore row focus on /ecosystem', async ({browser}) => {
+        const context       = await browser.newContext({viewport: {width: 1440, height: 900}}),
+              page          = await context.newPage(),
+              consoleErrors = [],
+              pageErrors    = [];
+
+        page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()) });
+        page.on('pageerror', err => pageErrors.push(err.message));
+
+        try {
+            await page.goto('/apps/devindex/#/ecosystem');
+
+            const explorer = page.locator('.devindex-ecosystem-explorer'),
+                  orgsGrid = explorer.locator('.devindex-ecosystem-panel').nth(0).locator('.devindex-eco-grid');
+
+            await expect(explorer.locator('.devindex-eco-stat-value').nth(0))
+                .toHaveText(numberFormatter.format(datasetStats.total), {timeout: 30000});
+            await expect(orgsGrid.locator('button.devindex-eco-filter-trigger').first()).toBeVisible({timeout: 15000});
+
+            // 1. Mouse click on an organization button -> /home opens filtered, pill is visible, but NOT focused
+            const firstOrgBtn   = orgsGrid.locator('button.devindex-eco-filter-trigger').first(),
+                  firstOrgLogin = (await firstOrgBtn.locator('.devindex-eco-org-login').textContent()).trim();
+
+            await firstOrgBtn.click();
+            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+
+            const filterToolbar = page.locator('.devindex-active-filter-toolbar'),
+                  orgPill       = filterToolbar.getByRole('button', {name: `Clear organization filter: ${firstOrgLogin}`});
+
+            await expect(orgPill).toBeVisible({timeout: 15000});
+            await expect(orgPill).not.toBeFocused();
+
+            // 2. Mouse click on "Ecosystem Explorer" button -> /ecosystem opens without restoring row focus
+            await filterToolbar.locator('.devindex-filter-explorer-link').click();
+            await expect(page).toHaveURL(/#\/ecosystem$/, {timeout: 15000});
+            await expect(orgsGrid.locator('button.devindex-eco-filter-trigger').first()).toBeVisible({timeout: 15000});
+
+            const activeIsFilterTriggerAfterMouse = await page.evaluate(() =>
+                Boolean(document.activeElement?.matches('button.devindex-eco-filter-trigger'))
+            );
+            expect(activeIsFilterTriggerAfterMouse).toBe(false);
+
+            // 3. Even after a keyboard filter activation, returning to /ecosystem via MOUSE click does NOT steal focus onto a grid row
+            await orgsGrid.locator('button.devindex-eco-filter-trigger').first().focus();
+            await page.keyboard.press('Enter');
+            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+            await expect(orgPill).toBeFocused({timeout: 10000});
+
+            await page.getByRole('link', {exact: true, name: 'Ecosystem'}).click();
+            await expect(page).toHaveURL(/#\/ecosystem$/, {timeout: 15000});
+            await expect(orgsGrid.locator('button.devindex-eco-filter-trigger').first()).toBeVisible({timeout: 15000});
+
+            const activeIsFilterTriggerAfterMouseNav = await page.evaluate(() =>
+                Boolean(document.activeElement?.matches('button.devindex-eco-filter-trigger'))
+            );
+            expect(activeIsFilterTriggerAfterMouseNav).toBe(false);
+
+            expect(pageErrors).toEqual([]);
+            expect(consoleErrors).toEqual([])
+        } finally {
+            await context.close()
+        }
+    });
+
+    test('scrolling a focused organization row out of view releases focus so Enter does not filter by a recycled row', async ({browser}) => {
+        const context       = await browser.newContext({viewport: {width: 1440, height: 900}}),
+              page          = await context.newPage(),
+              consoleErrors = [],
+              pageErrors    = [];
+
+        page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()) });
+        page.on('pageerror', err => pageErrors.push(err.message));
+
+        try {
+            await page.goto('/apps/devindex/#/ecosystem');
+
+            const explorer = page.locator('.devindex-ecosystem-explorer'),
+                  orgsGrid = explorer.locator('.devindex-ecosystem-panel').nth(0).locator('.devindex-eco-grid'),
+                  orgsView = orgsGrid.locator('.neo-grid-view');
+
+            await expect(explorer.locator('.devindex-eco-stat-value').nth(0))
+                .toHaveText(numberFormatter.format(datasetStats.total), {timeout: 30000});
+            await expect(orgsGrid.locator('button.devindex-eco-filter-trigger').first()).toBeVisible({timeout: 15000});
+
+            // Focus the first organization trigger button and record its login
+            const firstOrgBtn   = orgsGrid.locator('button.devindex-eco-filter-trigger').first(),
+                  firstOrgLogin = (await firstOrgBtn.locator('.devindex-eco-org-login').textContent()).trim();
+
+            await firstOrgBtn.focus();
+            await expect(firstOrgBtn).toBeFocused();
+
+            // Scroll the grid far enough down that pooled DOM rows recycle to completely different organizations
+            await orgsView.evaluate(el => { el.scrollTop = 3000 });
+            await expect(orgsGrid.locator('.devindex-eco-org-login').first()).not.toHaveText(firstOrgLogin, {timeout: 10000});
+
+            const activeAfterScroll = await page.evaluate(() => {
+                const active = document.activeElement;
+                return {
+                    isFilterTrigger: Boolean(active?.matches('button.devindex-eco-filter-trigger')),
+                    login          : active?.querySelector?.('.devindex-eco-org-login')?.textContent?.trim() || null
+                }
+            });
+
+            expect(activeAfterScroll.isFilterTrigger).toBe(false);
+
+            // Pressing Enter must NOT activate a recycled organization row or navigate to /home
+            await page.keyboard.press('Enter');
+            await page.waitForTimeout(300);
+            await expect(page).toHaveURL(/#\/ecosystem$/);
+
+            expect(pageErrors).toEqual([]);
+            expect(consoleErrors).toEqual([])
+        } finally {
+            await context.close()
+        }
+    });
+
+    test('moving focus away immediately after activating Ecosystem return keeps focus where the visitor moved it', async ({browser}) => {
+        const context       = await browser.newContext({viewport: {width: 1440, height: 900}}),
+              page          = await context.newPage(),
+              consoleErrors = [],
+              pageErrors    = [];
+
+        page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()) });
+        page.on('pageerror', err => pageErrors.push(err.message));
+
+        try {
+            await page.goto('/apps/devindex/#/ecosystem');
+
+            const explorer = page.locator('.devindex-ecosystem-explorer'),
+                  orgsGrid = explorer.locator('.devindex-ecosystem-panel').nth(0).locator('.devindex-eco-grid');
+
+            await expect(explorer.locator('.devindex-eco-stat-value').nth(0))
+                .toHaveText(numberFormatter.format(datasetStats.total), {timeout: 30000});
+            await expect(orgsGrid.locator('button.devindex-eco-filter-trigger').first()).toBeVisible({timeout: 15000});
+
+            // Activate the first org via keyboard Enter -> /home with pill focused
+            const firstOrgBtn   = orgsGrid.locator('button.devindex-eco-filter-trigger').first(),
+                  firstOrgLogin = (await firstOrgBtn.locator('.devindex-eco-org-login').textContent()).trim();
+
+            await firstOrgBtn.focus();
+            await page.keyboard.press('Enter');
+            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+
+            const orgPill = page.locator('.devindex-active-filter-toolbar').getByRole('button', {
+                name: `Clear organization filter: ${firstOrgLogin}`
+            });
+            await expect(orgPill).toBeFocused({timeout: 10000});
+
+            // Focus Ecosystem header link, press Enter, and immediately Tab to the next header link
+            const ecoLink = page.getByRole('link', {exact: true, name: 'Ecosystem'});
+            await ecoLink.focus();
+            await expect(ecoLink).toBeFocused();
+
+            await page.keyboard.press('Enter');
+            await page.keyboard.press('Tab');
+
+            const movedTargetHref = await page.evaluate(() => document.activeElement?.getAttribute('href') || document.activeElement?.id || null);
+            expect(movedTargetHref).toBeTruthy();
+            expect(movedTargetHref).not.toBe('#/ecosystem');
+
+            await expect(page).toHaveURL(/#\/ecosystem$/, {timeout: 15000});
+            await expect(orgsGrid.locator('button.devindex-eco-filter-trigger').first()).toBeVisible({timeout: 15000});
+            await page.waitForTimeout(500);
+
+            // Focus must remain on the visitor's chosen header target, never stolen back to a grid row
+            const settledTargetHref = await page.evaluate(() => document.activeElement?.getAttribute('href') || document.activeElement?.id || null);
+            expect(settledTargetHref).toBe(movedTargetHref);
+
+            expect(pageErrors).toEqual([]);
+            expect(consoleErrors).toEqual([])
+        } finally {
+            await context.close()
+        }
+    });
 });

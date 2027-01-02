@@ -56,6 +56,7 @@ class ActiveFilterToolbar extends Toolbar {
         }, '->', {
             ntype    : 'button',
             cls      : ['devindex-filter-explorer-link'],
+            handler  : 'onEcosystemNavClick',
             iconCls  : 'fa-solid fa-diagram-project',
             reference: 'back-to-ecosystem-button',
             route    : '/ecosystem',

@@ -33,6 +33,15 @@ class ViewportController extends Controller {
         }
     }
 
+    /** @member {Object|null} ecosystemReturnTarget=null */
+    ecosystemReturnTarget = null
+    /** @member {Function|null} pendingFocusCancel=null */
+    pendingFocusCancel = null
+    /** @member {String|null} pendingHomeFocusPillRef=null */
+    pendingHomeFocusPillRef = null
+    /** @member {String|null} returnTriggerId=null */
+    returnTriggerId = null
+
     /**
      * @summary Adds a developer login to the shared head-to-head comparison selection (capped at 5) and syncs the URL when on `/compare`.
      * @param {String} login GitHub login to add.
@@ -54,6 +63,20 @@ class ViewportController extends Controller {
         return result
     }
 
+    /** @summary Cancels any pending focus wait and clears remembered keyboard filter handoff state. */
+    clearKeyboardFilterReturn() {
+        let me = this;
+
+        me.pendingFocusCancel?.();
+        me.pendingFocusCancel = me.ecosystemReturnTarget = me.pendingHomeFocusPillRef = me.returnTriggerId = null
+    }
+
+    /** @summary Cancels pending focus waiters before controller destruction. */
+    destroy(...args) {
+        this.clearKeyboardFilterReturn();
+        super.destroy(...args)
+    }
+
     /**
      * @summary Lazily triggers loading the shared `contributors` store the first time a data-consuming route activates.
      * @protected
@@ -64,6 +87,42 @@ class ViewportController extends Controller {
         if (store && !store.isLoaded && !store.isLoading && !store.isStreaming && store.count === 0) {
             store.load()
         }
+    }
+
+    /** @summary Restores keyboard focus onto the remembered Ecosystem Explorer row unless focus moved (`restoreFrom`). @protected */
+    async focusEcosystemReturnTarget(target, restoreFrom=null) {
+        let me      = this,
+            ecoCard = me.getReference('main-content')?.items?.[me.getCardIndex('ecosystem-view', 3)],
+            grid    = ecoCard instanceof Neo.component.Base ? ecoCard.getReference(target?.gridRef) : null;
+
+        if (!grid || (!grid.mounted && !await me.waitFor(grid, 'mounted', () => grid.mounted))) {
+            return false
+        }
+
+        return Boolean(await ecoCard.controller?.focusRecord?.({...target, restoreFrom}))
+    }
+
+    /** @summary Focuses the active `/home` filter pill once mounted unless focus already moved (`restoreFrom`). @protected */
+    async focusHomeFilterPill(pillRef, restoreFrom=null) {
+        let me          = this,
+            mainContent = me.getReference('main-content'),
+            homeIndex   = me.getCardIndex('home-view', 0),
+            homeCard    = mainContent?.items?.[homeIndex];
+
+        if (!(homeCard instanceof Neo.component.Base)) {
+            homeCard = mainContent && await me.waitFor(mainContent, 'cardLoaded', () =>
+                mainContent.items?.[homeIndex] instanceof Neo.component.Base ? mainContent.items[homeIndex] : null)
+        }
+
+        let toolbar = homeCard?.getReference('active-filter-toolbar'),
+            pill    = toolbar?.getReference(pillRef);
+
+        if (!pill || (!pill.mounted && !await me.waitFor(pill, 'mounted', () => pill.mounted)) || toolbar.hidden || pill.hidden) {
+            return false
+        }
+
+        pill.focus({modality: 'keyboard', ...(restoreFrom ? {restoreFrom} : {})});
+        return true
     }
 
     /**
@@ -122,17 +181,22 @@ class ViewportController extends Controller {
 
     /**
      * @summary Resolves a `main-content` card's index by component reference (both before and after lazy load).
-     * @param {String} reference Card item reference name.
+     * @param {String} reference    Card item reference name.
+     * @param {Number} [fallback=-1] Fallback index when no matching reference exists.
      * @returns {Number}
      * @protected
      */
-    getCardIndex(reference) {
+    getCardIndex(reference, fallback=-1) {
         let mainCard = this.getReference?.('main-content'),
             items    = mainCard?.items || [],
             target   = this.getReference?.(reference),
             index    = target ? items.indexOf(target) : -1;
 
-        return index >= 0 ? index : items.findIndex(item => item?.reference === reference)
+        if (index < 0) {
+            index = items.findIndex(item => item?.reference === reference)
+        }
+
+        return index >= 0 ? index : fallback
     }
 
     /**
@@ -155,10 +219,11 @@ class ViewportController extends Controller {
     onAnalyticsRoute(params, value, oldValue) {
         let me = this;
 
+        me.clearKeyboardFilterReturn();
         me.ensureContributorsLoaded();
         me.getReference('controls-toggle-button').disabled = true;
         me.getReference('main-content').layout.activeIndex = 2;
-        me.syncHeaderActiveButton?.('analytics-button')
+        me.syncHeaderActiveButton('analytics-button')
     }
 
     /**
@@ -182,6 +247,8 @@ class ViewportController extends Controller {
             toggleBtn    = me.getReference('controls-toggle-button'),
             mainCard     = me.getReference('main-content'),
             compareIndex = me.getCardIndex('compare-view');
+
+        me.clearKeyboardFilterReturn();
 
         if (hashString.includes('compare=')) {
             let routeLogins = CompareService.parseCompareParam(hashString);
@@ -274,34 +341,72 @@ class ViewportController extends Controller {
         gridWrapper.toggleCls('neo-extend-margin-right');
     }
 
+    /** @summary Clears row return on pointer click or records keyboard trigger id for `restoreFrom`. */
+    onEcosystemNavClick(data) {
+        if (ViewportController.isKeyboardActivation(data)) {
+            this.returnTriggerId = data.component?.id || null
+        } else {
+            this.ecosystemReturnTarget = this.returnTriggerId = null
+        }
+    }
+
     /**
-     * @summary Activates the Ecosystem Explorer card and ensures the shared Contributors store is loaded.
+     * @summary Activates the Ecosystem Explorer card and restores keyboard row focus on keyboard return.
      * @param {Object} params   Route parameters.
      * @param {Object} value    Active hash route value.
      * @param {Object} oldValue Previous hash route value.
      */
     onEcosystemRoute(params, value, oldValue) {
-        let me = this;
+        let me           = this,
+            mainContent  = me.getReference('main-content'),
+            returnTarget = me.ecosystemReturnTarget,
+            restoreFrom  = me.returnTriggerId;
+
+        me.clearKeyboardFilterReturn();
+
+        if (returnTarget) {
+            restoreFrom = restoreFrom || me.suppressCardDepartureFocus(mainContent)
+        }
 
         me.ensureContributorsLoaded();
         me.getReference('controls-toggle-button').disabled = true;
-        me.getReference('main-content').layout.activeIndex = 3;
-        me.syncHeaderActiveButton?.('ecosystem-button')
+        mainContent.layout.activeIndex = me.getCardIndex('ecosystem-view', 3);
+        me.syncHeaderActiveButton('ecosystem-button');
+
+        if (returnTarget) {
+            me.focusEcosystemReturnTarget(returnTarget, restoreFrom)
+        }
     }
 
     /**
-     * @summary Activates the Home leaderboard card and ensures the shared Contributors store is loaded.
+     * @summary Activates the Home leaderboard card and focuses the active filter pill on keyboard filter jump.
      * @param {Object} params   Route parameters.
      * @param {Object} value    Active hash route value.
      * @param {Object} oldValue Previous hash route value.
      */
     onHomeRoute(params, value, oldValue) {
-        let me = this;
+        let me             = this,
+            mainContent    = me.getReference('main-content'),
+            pendingPillRef = me.pendingHomeFocusPillRef,
+            restoreFrom    = null;
+
+        me.pendingFocusCancel?.();
+        me.pendingFocusCancel      = null;
+        me.pendingHomeFocusPillRef = null;
+        me.returnTriggerId         = null;
+
+        if (pendingPillRef) {
+            restoreFrom = me.suppressCardDepartureFocus(mainContent)
+        }
 
         me.ensureContributorsLoaded();
         me.getReference('controls-toggle-button').disabled = false;
-        me.getReference('main-content').layout.activeIndex = 0;
-        me.syncHeaderActiveButton?.('home-button')
+        mainContent.layout.activeIndex = me.getCardIndex('home-view', 0);
+        me.syncHeaderActiveButton('home-button');
+
+        if (pendingPillRef) {
+            me.focusHomeFilterPill(pendingPillRef, restoreFrom)
+        }
     }
 
     /**
@@ -313,9 +418,10 @@ class ViewportController extends Controller {
     onLearnRoute(params, value, oldValue) {
         let me = this;
 
+        me.clearKeyboardFilterReturn();
         me.getReference('controls-toggle-button').disabled = true;
         me.getReference('main-content').layout.activeIndex = 1;
-        me.syncHeaderActiveButton?.('learn-button')
+        me.syncHeaderActiveButton('learn-button')
     }
 
     /**
@@ -385,6 +491,12 @@ class ViewportController extends Controller {
         }
     }
 
+    /** @summary Stores keyboard filter handoff and return-row metadata before navigating from `/ecosystem` to `/home`. */
+    prepareKeyboardFilterReturn({dataField, gridRef, pillRef, recordKey}) {
+        this.ecosystemReturnTarget   = {dataField, gridRef, recordKey};
+        this.pendingHomeFocusPillRef = pillRef
+    }
+
     /**
      * @summary Removes a developer login from the shared comparison selection and updates the URL if `/compare` is active.
      * @param {String} login GitHub login to remove.
@@ -451,6 +563,23 @@ class ViewportController extends Controller {
         }
     }
 
+    /** @summary Clears `focusEnterData` on the departing card subtree until Card layout exposes a departure-focus option. @protected */
+    suppressCardDepartureFocus(mainContent) {
+        let card = Neo.isNumber(mainContent?.layout?.activeIndex) ? mainContent.items?.[mainContent.layout.activeIndex] : null;
+
+        if (!(card instanceof Neo.component.Base)) {
+            return null
+        }
+
+        for (let stack = [card]; stack.length;) {
+            let node = stack.pop();
+            if (node?.focusEnterData) node.focusEnterData = null;
+            if (Array.isArray(node?.items)) stack.push(...node.items)
+        }
+
+        return card.id || null
+    }
+
     /**
      * @summary Syncs the browser hash route to `/compare?compare=...` for the provided login list.
      * @param {String[]} logins         Ordered list of compared logins.
@@ -507,6 +636,38 @@ class ViewportController extends Controller {
             ...me.addCompareLogin(cleaned),
             removed: false
         }
+    }
+
+    /** @summary Waits for `target`'s `eventName` until `resolveValue()` is truthy, or resolves `null` on cancellation. @protected */
+    waitFor(target, eventName, resolveValue) {
+        let me      = this,
+            current = !me.isDestroyed && resolveValue();
+
+        if (current) {
+            return Promise.resolve(current)
+        }
+
+        return new Promise(resolve => {
+            let finish  = value => {
+                    target?.un?.(eventName, onEvent, me);
+                    if (me.pendingFocusCancel === cancel) me.pendingFocusCancel = null;
+                    resolve(value)
+                },
+                cancel  = () => finish(null),
+                onEvent = () => {
+                    let value = !me.isDestroyed && resolveValue();
+                    if (value) finish(value)
+                };
+
+            me.pendingFocusCancel?.();
+            me.pendingFocusCancel = cancel;
+            target.on(eventName, onEvent, me)
+        })
+    }
+
+    /** @summary Identifies keyboard button activations (`detail === 0`, no pointer device) versus mouse/touch clicks. @static */
+    static isKeyboardActivation(eventData) {
+        return Boolean(eventData && eventData.detail === 0 && !eventData.pointerType)
     }
 }
 

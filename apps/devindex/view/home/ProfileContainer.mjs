@@ -1,3 +1,5 @@
+import BadgeDialog    from './BadgeDialog.mjs';
+import BadgeGenerator from './BadgeGenerator.mjs';
 import Button         from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
 import CompareService from '../compare/CompareService.mjs';
 import Container      from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
@@ -158,13 +160,28 @@ class ProfileContainer extends Container {
                             }]
                         }
                     }, {
-                        module   : Button,
-                        ariaLabel: 'Add developer to comparison',
-                        cls      : ['profile-compare-button'],
-                        iconCls  : 'fa-solid fa-code-compare',
-                        reference: 'profile-compare-button',
-                        text     : 'Add to Compare',
-                        ui       : 'secondary'
+                        ntype       : 'container',
+                        cls         : ['profile-action-buttons'],
+                        itemDefaults: {flex: 'none'},
+                        layout      : {ntype: 'vbox', align: 'stretch'},
+                        items       : [{
+                            module   : Button,
+                            ariaLabel: 'Add developer to comparison',
+                            cls      : ['profile-compare-button'],
+                            iconCls  : 'fa-solid fa-code-compare',
+                            reference: 'profile-compare-button',
+                            text     : 'Add to Compare',
+                            ui       : 'secondary'
+                        }, {
+                            module   : Button,
+                            ariaLabel: 'Share GitHub README SVG badge',
+                            cls      : ['profile-badge-button'],
+                            disabled : true,
+                            iconCls  : 'fa-solid fa-award',
+                            reference: 'profile-badge-button',
+                            text     : 'Share Badge',
+                            ui       : 'secondary'
+                        }]
                     }, {
                         ntype    : 'component',
                         tag      : 'div',
@@ -200,6 +217,12 @@ class ProfileContainer extends Container {
         }]
     }
 
+    /**
+     * @summary Active README SVG badge preview/export dialog opened from this profile panel.
+     * @member {DevIndex.view.home.BadgeDialog|null} badgeDialog=null
+     * @protected
+     */
+    badgeDialog = null
     /**
      * @summary Latest contributor record applied to this profile panel.
      * @member {Object|null} currentRecord=null
@@ -306,14 +329,18 @@ class ProfileContainer extends Container {
     destroy(...args) {
         let me = this;
 
+        me.badgeDialog?.destroy();
         me.popoutHost?.un({
             popin : me.onPopin,
             popout: me.onPopout,
             scope : me
         });
 
-        me.popoutHost     = null;
-        me.profileContent = null;
+        me.set({
+            badgeDialog   : null,
+            popoutHost    : null,
+            profileContent: null
+        });
 
         super.destroy(...args)
     }
@@ -343,6 +370,18 @@ class ProfileContainer extends Container {
     }
 
     /**
+     * @summary Resolves the default badge preview theme (`'light'` or `'dark'`) from the active viewport theme.
+     * @returns {String}
+     * @protected
+     */
+    getInitialBadgeTheme() {
+        let me    = this,
+            theme = me.profileContent?.getTheme?.() || me.getTheme?.() || me.up?.('viewport')?.getTheme?.() || '';
+
+        return theme === 'neo-theme-neo-light' ? 'light' : 'dark'
+    }
+
+    /**
      * @summary Resolves the inspector child-app URL across source, `dist/esm`, local webpack builds, and
      * GitHub Pages `<base>` mounts so Window 2 always joins Window 1's SharedWorker.
      * @returns {String}
@@ -357,6 +396,23 @@ class ProfileContainer extends Container {
     }
 
     /**
+     * @summary Resolves the total indexed developer count from the shared `contributors` store once settled.
+     * @returns {Number}
+     * @protected
+     */
+    getTotalIndexed() {
+        let store = this.getStateProvider?.()?.getStore?.('contributors')
+                || this.up?.('viewport')?.stateProvider?.getStore?.('contributors'),
+            count = store?.allItems?.count ?? store?.count ?? 0;
+
+        if (store && !store.isLoading && !store.isStreaming && count > 0) {
+            return count
+        }
+
+        return Math.max(count, BadgeGenerator.defaultTotalIndexed)
+    }
+
+    /**
      * @summary Hides the inline popup-blocked notice.
      */
     hidePopupBlockedNotice() {
@@ -365,6 +421,52 @@ class ProfileContainer extends Container {
         if (notice) {
             notice.hidden = true
         }
+    }
+
+    /**
+     * @summary Opens the GitHub README SVG badge preview and export dialog for the currently selected contributor.
+     * @param {Object} [data] Button click event payload.
+     * @returns {DevIndex.view.home.BadgeDialog|null}
+     * @protected
+     */
+    onBadgeButtonClick(data) {
+        let me     = this,
+            record = me.currentRecord;
+
+        if (!record?.login && !record?.l) {
+            return null
+        }
+
+        let badgeTheme   = me.getInitialBadgeTheme(),
+            totalIndexed = me.getTotalIndexed(),
+            source       = data?.component || me.profileContent?.getReference('profile-badge-button') || me.profileContent || me,
+            appName      = source.appName  || me.appName,
+            windowId     = source.windowId || me.windowId;
+
+        if (me.badgeDialog && !me.badgeDialog.isDestroyed) {
+            me.badgeDialog.set({badgeTheme, record, totalIndexed});
+            return me.badgeDialog
+        }
+
+        me.badgeDialog = Neo.create(BadgeDialog, {
+            animateTargetId: source.mounted ? source.id : null,
+            appName,
+            badgeTheme,
+            listeners      : {close: me.onBadgeDialogClose, scope: me},
+            record,
+            totalIndexed,
+            windowId
+        });
+
+        return me.badgeDialog
+    }
+
+    /**
+     * @summary Clears the cached dialog reference once {@link DevIndex.view.home.BadgeDialog} closes.
+     * @protected
+     */
+    onBadgeDialogClose() {
+        this.badgeDialog = null
     }
 
     /**
@@ -394,11 +496,20 @@ class ProfileContainer extends Container {
             popoutBtn   = me.getReference('popout-button'),
             reattachBtn = me.getReference('reattach-button'),
             dismissBtn  = me.getReference('popup-blocked-dismiss'),
-            compareBtn;
+            badgeBtn, compareBtn;
 
         me.profileContent = me.getReference('profile-content');
         me.popoutHost     = me.getReference('profile-popout-host');
+        badgeBtn          = me.profileContent?.getReference('profile-badge-button');
         compareBtn        = me.profileContent?.getReference('profile-compare-button');
+
+        if (badgeBtn) {
+            badgeBtn.set({
+                handler     : 'onBadgeButtonClick',
+                handlerScope: me
+            });
+            me.syncBadgeButton()
+        }
 
         if (compareBtn) {
             compareBtn.set({
@@ -497,6 +608,26 @@ class ProfileContainer extends Container {
     }
 
     /**
+     * @summary Updates the "Share Badge" button disabled state and accessible label for `currentRecord`.
+     * @protected
+     */
+    syncBadgeButton() {
+        let me      = this,
+            content = me.profileContent || me.getReference('profile-content'),
+            btn     = content?.getReference('profile-badge-button'),
+            login   = me.currentRecord?.login || me.currentRecord?.l || '';
+
+        if (!btn) {
+            return
+        }
+
+        btn.set({
+            ariaLabel: login ? `Share GitHub README SVG badge for @${login}` : 'Share GitHub README SVG badge',
+            disabled : !login
+        })
+    }
+
+    /**
      * @summary Updates the "Add to Compare" button label, icon, pressed state, and capacity lock for `currentRecord`.
      * @protected
      */
@@ -570,7 +701,12 @@ class ProfileContainer extends Container {
             vdom, avatar, name, login;
 
         me.currentRecord = record || null;
+        me.syncBadgeButton();
         me.syncCompareButton();
+
+        if (me.badgeDialog && !me.badgeDialog.isDestroyed && record) {
+            me.badgeDialog.record = record
+        }
 
         if (!content || !wrapper || !holder || !header) {
             return

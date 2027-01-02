@@ -89,10 +89,15 @@
         }
     }
 
-    .profile-compare-button {
-        box-sizing   : border-box;
+    .profile-action-buttons {
+        gap          : 8px;
         margin-bottom: 1em;
-        width        : 100%;
+
+        .profile-compare-button,
+        .profile-badge-button {
+            box-sizing: border-box;
+            width     : 100%;
+        }
     }
 
     .profile-bio {

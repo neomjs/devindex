@@ -1,0 +1,27 @@
+:where(.neo-theme-neo-light) {
+    .devindex-badge-dialog {
+        --devindex-badge-label-color       : var(--neo-color-text-muted, #526075);
+        --devindex-badge-muted-color       : var(--neo-color-text-muted, #526075);
+        --devindex-badge-preview-shadow    : 0 4px 16px rgba(15, 23, 42, 0.12);
+        --devindex-badge-stage-border      : var(--neo-color-border-subtle, #d0d7de);
+        --devindex-badge-stage-dark-bg     : #0a0f17;
+        --devindex-badge-stage-dark-border : #243044;
+        --devindex-badge-stage-light-bg    : #f2f5fa;
+        --devindex-badge-stage-light-border: #d0d7de;
+        --devindex-badge-status-color      : var(--neo-color-text-accent, #1d4ed8);
+    }
+}
+
+:where(.neo-theme-neo-dark) {
+    .devindex-badge-dialog {
+        --devindex-badge-label-color       : var(--neo-color-text-muted, #9aa7bd);
+        --devindex-badge-muted-color       : var(--neo-color-text-muted, #9aa7bd);
+        --devindex-badge-preview-shadow    : 0 6px 20px rgba(0, 0, 0, 0.42);
+        --devindex-badge-stage-border      : var(--neo-color-border-subtle, #2b364a);
+        --devindex-badge-stage-dark-bg     : #080c12;
+        --devindex-badge-stage-dark-border : #25334a;
+        --devindex-badge-stage-light-bg    : #eef2f7;
+        --devindex-badge-stage-light-border: #cbd5e1;
+        --devindex-badge-status-color      : var(--neo-color-text-accent, #79c0ff);
+    }
+}

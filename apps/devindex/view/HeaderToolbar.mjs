@@ -52,6 +52,7 @@ class HeaderToolbar extends Toolbar {
             route    : '/analytics',
             text     : 'Analytics'
         }, {
+            handler  : 'onEcosystemNavClick',
             reference: 'ecosystem-button',
             route    : '/ecosystem',
             text     : 'Ecosystem'

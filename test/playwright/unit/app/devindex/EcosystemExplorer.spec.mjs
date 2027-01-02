@@ -615,6 +615,13 @@ test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToo
         expect(JSON.stringify(xssRepoCell)).not.toContain('"html"');
         expect(JSON.stringify(xssTopCell)).not.toContain('"html"');
 
+        // Stable trigger button IDs preserve focus across resize/sort VDOM re-renders
+        const stableOrgCell  = EcosystemExplorerController.prototype.renderOrganizationCell.call(rendererScope, {record: {avatarUrl: null}, row: {id: 'body-1__row-0'}, value: 'neomjs'}),
+              stableRepoCell = EcosystemExplorerController.prototype.renderRepositoryCell.call(rendererScope, {record: {name: 'neo', owner: 'neomjs'}, row: {id: 'body-2__row-0'}, value: 'neomjs/neo'});
+
+        expect(stableOrgCell.id).toBe('body-1__row-0__login-trigger');
+        expect(stableRepoCell.id).toBe('body-2__row-0__slug-trigger');
+
         // Layout uses CSS-driven base layout (no inline flex beating responsive media queries) & visitor-facing copy
         const panelsCfg = EcosystemExplorerContainer.config.items.find(item => item?.reference === 'ecosystem-panels'),
               headerCfg = EcosystemExplorerContainer.config.items.find(item => item?.reference === 'ecosystem-header');
@@ -639,6 +646,235 @@ test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToo
             expect(orgsStore.isLoading).toBe(false)
         } finally {
             orgsStore.destroy()
+        }
+    });
+});
+
+test.describe('DevIndex Ecosystem Explorer — keyboard focus handoff & return', () => {
+    test('isKeyboardActivation distinguishes keyboard clicks from mouse/touch clicks', () => {
+        expect(ViewportController.isKeyboardActivation({detail: 0, pointerType: ''})).toBe(true);
+        expect(ViewportController.isKeyboardActivation({detail: 0})).toBe(true);
+        expect(ViewportController.isKeyboardActivation({detail: 1, pointerType: 'mouse'})).toBe(false);
+        expect(ViewportController.isKeyboardActivation({detail: 0, pointerType: 'touch'})).toBe(false);
+        expect(ViewportController.isKeyboardActivation({detail: 1})).toBe(false);
+        expect(ViewportController.isKeyboardActivation(null)).toBe(false);
+        expect(ViewportController.isKeyboardActivation(undefined)).toBe(false)
+    });
+
+    test('keyboard filter activation suppresses stale departure focus bounce, focuses the active pill, and mouse clicks leave focus untouched', async () => {
+        const {activeFilterToolbar, controller, explorer, root, store} = await createExplorerHarness(),
+              previousSetRoute = Neo.Main.setRoute,
+              previousFocus    = Neo.main.DomAccess.focus,
+              focusCalls       = [],
+              routeCalls       = [];
+
+        Neo.Main.setRoute        = payload => routeCalls.push(payload);
+        Neo.main.DomAccess.focus = payload => { focusCalls.push(payload); return {id: payload.id} };
+
+        const orgPill     = activeFilterToolbar.getReference('organization-filter-pill'),
+              repoPill    = activeFilterToolbar.getReference('top-repo-filter-pill'),
+              panels      = explorer.getReference('ecosystem-panels'),
+              orgsPanel   = explorer.getReference('organizations-panel'),
+              orgsGrid    = explorer.getReference('organizations-grid'),
+              discordBtn  = {focus: payload => focusCalls.push({id: 'discord-btn', ...payload}), id: 'discord-btn'},
+              layoutState = {activeIndex: 3},
+              vpRefs      = {
+                  'controls-toggle-button': {disabled: true},
+                  'ecosystem-button'      : {id: 'eco-btn'},
+                  'header-toolbar'        : {activeId: null},
+                  'home-button'           : {id: 'home-btn'},
+                  'main-content'          : {
+                      items : [root, {}, {}, explorer],
+                      layout: layoutState,
+                      on    : () => {},
+                      un    : () => {}
+                  }
+              },
+              vpController = Neo.create(ViewportController, {
+                  component: {
+                      isConstructed: false,
+                      on           : () => {}
+                  }
+              });
+
+        vpController.getReference     = ref => vpRefs[ref] || null;
+        vpController.getStateProvider = () => root.stateProvider;
+        controller.parent             = vpController;
+
+        // Seed stale focusEnterData pointing at Join Discord on explorer and its nested containers
+        const fakeFocusEnter = {relatedTarget: {id: 'discord-btn'}};
+        explorer.containsFocus   = true;
+        explorer.focusEnterData  = fakeFocusEnter;
+        panels.containsFocus     = true;
+        panels.focusEnterData    = fakeFocusEnter;
+        orgsPanel.containsFocus  = true;
+        orgsPanel.focusEnterData = fakeFocusEnter;
+
+        const origGetComponent = Neo.getComponent;
+        Neo.getComponent = id => id === 'discord-btn' ? discordBtn : origGetComponent.call(Neo, id);
+
+        try {
+            // 1. Keyboard Enter on an organization triggers pill focus + return target and suppresses Join Discord bounce
+            controller.onOrganizationCellClick({
+                data     : {detail: 0, pointerType: ''},
+                dataField: 'login',
+                record   : controller.getOrganizationsStore().get('google')
+            });
+
+            expect(vpController.pendingHomeFocusPillRef).toBe('organization-filter-pill');
+            expect(vpController.ecosystemReturnTarget).toEqual({
+                dataField: 'login',
+                gridRef  : 'organizations-grid',
+                recordKey: 'google'
+            });
+
+            // Simulate route transition /ecosystem -> /home where explorer unmounts and orgPill mounts
+            orgPill._mounted = false;
+            vpController.onHomeRoute();
+
+            // Unmounting explorer must NOT call focus on Join Discord
+            explorer.mounted = false;
+            expect(focusCalls.filter(c => c.id === 'discord-btn')).toEqual([]);
+
+            // Once orgPill mounts, keyboard focus lands on organization-filter-pill
+            orgPill.mounted = true;
+            await Promise.resolve();
+
+            expect(focusCalls.some(c => c.id === orgPill.id && c.modality === 'keyboard')).toBe(true);
+
+            // 2. Pointer navigation to /ecosystem clears ecosystemReturnTarget (AC-4)
+            vpController.onEcosystemNavClick({detail: 1, pointerType: 'mouse'});
+            expect(vpController.ecosystemReturnTarget).toBeNull();
+
+            // 3. Keyboard Space on a repository sets top-repo-filter-pill + repositories-grid return target
+            focusCalls.length = 0;
+            controller.onRepositoryCellClick({
+                data     : {detail: 0, pointerType: ''},
+                dataField: 'slug',
+                record   : controller.getRepositoriesStore().get('neomjs/neo')
+            });
+
+            expect(vpController.pendingHomeFocusPillRef).toBe('top-repo-filter-pill');
+            expect(vpController.ecosystemReturnTarget).toEqual({
+                dataField: 'slug',
+                gridRef  : 'repositories-grid',
+                recordKey: 'neomjs/neo'
+            });
+
+            // Keyboard Enter on Ecosystem nav button preserves ecosystemReturnTarget (AC-3)
+            vpController.onEcosystemNavClick({detail: 0, pointerType: ''});
+            expect(vpController.ecosystemReturnTarget).toEqual({
+                dataField: 'slug',
+                gridRef  : 'repositories-grid',
+                recordKey: 'neomjs/neo'
+            });
+
+            // 4. Mouse click on an organization clears keyboard handoff & never steals focus onto the pill (AC-4)
+            focusCalls.length = 0;
+            controller.onOrganizationCellClick({
+                data     : {detail: 1, pointerType: 'mouse'},
+                dataField: 'login',
+                record   : controller.getOrganizationsStore().get('vercel')
+            });
+
+            expect(vpController.pendingHomeFocusPillRef).toBeNull();
+            expect(vpController.ecosystemReturnTarget).toBeNull();
+
+            vpController.onHomeRoute();
+            await Promise.resolve();
+            expect(focusCalls.filter(c => c.id === orgPill.id || c.id === repoPill.id)).toEqual([]);
+            expect(orgsGrid).toBeTruthy()
+        } finally {
+            Neo.getComponent         = origGetComponent;
+            Neo.Main.setRoute        = previousSetRoute;
+            Neo.main.DomAccess.focus = previousFocus;
+            vpController.destroy();
+            root.destroy();
+            store.destroy()
+        }
+    });
+
+    test('focusRecord locates the chosen record by stable key after sorting changes its row index and focuses its cell button', async () => {
+        const {controller, explorer, root, store} = await createExplorerHarness(),
+              previousFocus                       = Neo.main.DomAccess.focus,
+              focusCalls                          = [];
+
+        Neo.main.DomAccess.focus = payload => { focusCalls.push(payload); return {id: payload.id} };
+
+        try {
+            const orgsGrid  = explorer.getReference('organizations-grid'),
+                  orgsStore = controller.getOrganizationsStore();
+
+            // Default sort: google (0), neomjs (1), vercel (2)
+            expect(orgsStore.items.map(o => o.id)).toEqual(['google', 'neomjs', 'vercel']);
+
+            // Sort by totalContributions DESC -> google (0), vercel (1), neomjs (2)
+            orgsStore.sort({direction: 'DESC', property: 'totalContributions'});
+            expect(orgsStore.items.map(o => o.id)).toEqual(['google', 'vercel', 'neomjs']);
+
+            // Stub mounted grid view/body window reflecting the sorted order (simulating off-window scroll too)
+            const scrollCalls = [],
+                  syncCalls   = [],
+                  targetRec   = orgsStore.get('neomjs'),
+                  mockRow     = {
+                      record  : targetRec,
+                      rowIndex: 2,
+                      vdom    : {cn: [{data: {field: 'login'}, id: 'sorted-row-2__login'}]}
+                  };
+
+            let rowMounted = false;
+
+            const fakeGrid = {
+                body: {
+                    getCellId: (rowIdx, field) => `fallback-row-${rowIdx}__${field}`,
+                    getRow   : rec => rowMounted && rec === targetRec ? mockRow : null
+                },
+                focus  : opts => Neo.main.DomAccess.focus({...opts, windowId: explorer.windowId}),
+                mounted: true,
+                store  : orgsStore,
+                view   : {
+                    availableHeight: 46,
+                    isVdomUpdating : false,
+                    mountedRows    : [0, 1],
+                    needsVdomUpdate: false,
+                    paged          : false,
+                    promiseUpdate  : async () => {},
+                    rowHeight      : 46,
+                    scrollToOffset : top => { scrollCalls.push(top) },
+                    syncBodies     : top => {
+                        syncCalls.push(top);
+                        rowMounted = true;
+                        fakeGrid.view.mountedRows = [0, 3];
+                        fakeGrid.view.visibleRows = [2, 3]
+                    },
+                    visibleRows: [0, 1]
+                }
+            };
+
+            const origGetRef = controller.getReference.bind(controller);
+            controller.getReference = ref => ref === 'organizations-grid' ? fakeGrid : origGetRef(ref);
+
+            const focused = await controller.focusRecord({
+                dataField: 'login',
+                gridRef  : 'organizations-grid',
+                recordKey: 'neomjs'
+            });
+
+            expect(focused).toBe(true);
+            // Row index 2 * 46px = 92px (clamped to maxScroll = 3 * 46 - 46 = 92px)
+            expect(scrollCalls).toEqual([92]);
+            expect(syncCalls).toEqual([92]);
+            expect(focusCalls).toEqual([{
+                children: true,
+                id      : 'sorted-row-2__login',
+                modality: 'keyboard',
+                windowId: explorer.windowId
+            }]);
+            expect(orgsGrid).toBeTruthy()
+        } finally {
+            Neo.main.DomAccess.focus = previousFocus;
+            root.destroy();
+            store.destroy()
         }
     });
 });

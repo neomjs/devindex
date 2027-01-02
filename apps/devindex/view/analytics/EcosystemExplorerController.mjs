@@ -1,5 +1,6 @@
-import Controller   from '../../../../node_modules/neo.mjs/src/controller/Component.mjs';
-import Contributors from '../../store/Contributors.mjs';
+import Controller         from '../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import Contributors       from '../../store/Contributors.mjs';
+import ViewportController from '../ViewportController.mjs';
 
 const
     safeGitHubRepoRegex     = /^[A-Za-z0-9._-]{1,100}$/,
@@ -33,6 +34,34 @@ class EcosystemExplorerController extends Controller {
      * @member {Intl.NumberFormat} numberFormatter=new Intl.NumberFormat()
      */
     numberFormatter = new Intl.NumberFormat()
+
+    /**
+     * @summary Applies an ecosystem filter, coordinates keyboard focus handoff/return metadata with the viewport
+     * controller when activated via keyboard, and navigates to `/home`.
+     * @param {Object}      data           Activation descriptor.
+     * @param {Object|null} data.data      Originating DOM click event payload used to distinguish keyboard vs pointer input.
+     * @param {String}      data.dataField Grid column `dataField` holding the interactive trigger (`'login'` or `'slug'`).
+     * @param {String}      data.gridRef   Grid reference (`'organizations-grid'` or `'repositories-grid'`).
+     * @param {String}      data.pillRef   Target `ActiveFilterToolbar` pill reference to focus on keyboard navigation.
+     * @param {String}      data.property  Contributors store filter property (`'organization'` or `'topRepo'`).
+     * @param {String}      data.recordKey Stable record key in the ecosystem store for sort-safe focus restoration.
+     * @param {String}      data.value     Filter value to apply.
+     * @protected
+     */
+    activateFilterCell({data, dataField, gridRef, pillRef, property, recordKey, value}) {
+        let me     = this,
+            parent = me.getParent();
+
+        me.applyEcosystemFilter(property, value);
+
+        if (ViewportController.isKeyboardActivation(data)) {
+            parent?.prepareKeyboardFilterReturn?.({dataField, gridRef, pillRef, recordKey})
+        } else {
+            parent?.clearKeyboardFilterReturn?.()
+        }
+
+        me.navigateToHome()
+    }
 
     /**
      * @summary Applies an `organization` or `topRepo` filter to the shared `Contributors` store, disabling and clearing
@@ -116,6 +145,79 @@ class EcosystemExplorerController extends Controller {
         });
 
         super.destroy(...args)
+    }
+
+    /**
+     * @summary Restores keyboard focus onto the previously chosen organization or repository trigger button,
+     * resolving its live row index by stable record key so sorting or virtualization never loses the target.
+     * @param {Object} target           Return target descriptor.
+     * @param {String} target.dataField Grid column `dataField` holding the trigger button (`'login'` or `'slug'`).
+     * @param {String} target.gridRef   Grid reference (`'organizations-grid'` or `'repositories-grid'`).
+     * @param {String} target.recordKey Stable record key in the grid store.
+     * @returns {Promise<Boolean>} True when focus was dispatched to the matching cell button.
+     */
+    async focusRecord(target) {
+        let me   = this,
+            grid = target?.gridRef ? me.getReference(target.gridRef) : null;
+
+        if (!grid || !grid.mounted) {
+            return false
+        }
+
+        let {body, store, view} = grid,
+            record              = store?.get(target.recordKey),
+            rowIndex            = record ? store.indexOf(record) : -1;
+
+        if (rowIndex < 0 || !body || !view) {
+            return false
+        }
+
+        let {availableHeight, mountedRows, rowHeight, visibleRows} = view,
+            row                                                    = body.getRow(record),
+            isMounted                                              = Boolean(row && row.rowIndex === rowIndex && rowIndex >= mountedRows[0] && rowIndex < mountedRows[1]),
+            isVisible                                              = rowIndex >= visibleRows[0] && rowIndex < visibleRows[1];
+
+        if (!isMounted || !isVisible) {
+            let maxScroll = rowHeight > 0 && availableHeight > 0
+                    ? Math.max(0, store.count * rowHeight - availableHeight)
+                    : Infinity,
+                targetTop = rowHeight > 0 ? Math.max(0, Math.min(rowIndex * rowHeight, maxScroll)) : 0;
+
+            view.scrollToOffset(targetTop);
+
+            if (!view.paged) {
+                view.syncBodies(targetTop)
+            }
+
+            if (view.isVdomUpdating || view.needsVdomUpdate) {
+                await view.promiseUpdate()
+            }
+
+            if (me.isDestroyed || !grid.mounted) {
+                return false
+            }
+
+            row = body.getRow(record)
+        }
+
+        if (!row || row.rowIndex !== rowIndex) {
+            return false
+        }
+
+        let cellNode = row.vdom?.cn?.find(cell => cell.data?.field === target.dataField),
+            cellId   = cellNode?.id || body.getCellId(rowIndex, target.dataField);
+
+        if (!cellId) {
+            return false
+        }
+
+        grid.focus({
+            children: true,
+            id      : cellId,
+            modality: 'keyboard'
+        });
+
+        return true
     }
 
     /**
@@ -205,22 +307,28 @@ class EcosystemExplorerController extends Controller {
     /**
      * @summary Handles clicks on the Top Organizations grid to filter the main Contributors grid by organization.
      * External GitHub icon-link clicks are ignored so the link opens without changing routes.
-     * @param {Object} data Grid `cellClick` event payload containing `dataField` and `record`.
+     * @param {Object} data Grid `cellClick` event payload containing `data`, `dataField`, and `record`.
      */
     onOrganizationCellClick(data) {
         if (!data?.record || data.dataField === 'githubUrl') {
             return
         }
 
-        let me    = this,
-            login = data.record.login;
+        let login = data.record.login;
 
         if (!login) {
             return
         }
 
-        me.applyEcosystemFilter('organization', login);
-        me.navigateToHome()
+        this.activateFilterCell({
+            data     : data.data,
+            dataField: 'login',
+            gridRef  : 'organizations-grid',
+            pillRef  : 'organization-filter-pill',
+            property : 'organization',
+            recordKey: data.record.id || login.toLowerCase(),
+            value    : login
+        })
     }
 
     /**
@@ -276,22 +384,28 @@ class EcosystemExplorerController extends Controller {
     /**
      * @summary Handles clicks on the Top Repositories grid to filter the main Contributors grid by top repository.
      * External GitHub icon-link clicks are ignored so the link opens without changing routes.
-     * @param {Object} data Grid `cellClick` event payload containing `dataField` and `record`.
+     * @param {Object} data Grid `cellClick` event payload containing `data`, `dataField`, and `record`.
      */
     onRepositoryCellClick(data) {
         if (!data?.record || data.dataField === 'githubUrl') {
             return
         }
 
-        let me   = this,
-            slug = data.record.slug;
+        let slug = data.record.slug;
 
         if (!slug) {
             return
         }
 
-        me.applyEcosystemFilter('topRepo', slug);
-        me.navigateToHome()
+        this.activateFilterCell({
+            data     : data.data,
+            dataField: 'slug',
+            gridRef  : 'repositories-grid',
+            pillRef  : 'top-repo-filter-pill',
+            property : 'topRepo',
+            recordKey: data.record.id || slug.toLowerCase(),
+            value    : slug
+        })
     }
 
     /**
@@ -339,12 +453,13 @@ class EcosystemExplorerController extends Controller {
     /**
      * @summary Renders a keyboard-activatable organization button cell with an optional avatar (or fallback icon)
      * and login handle.
-     * @param {Object} data        Grid renderer payload.
-     * @param {Object} data.record Aggregated organization record.
-     * @param {String} data.value  Organization login.
+     * @param {Object}            data        Grid renderer payload.
+     * @param {Object}            data.record Aggregated organization record.
+     * @param {Neo.grid.Row|null} [data.row]  Owning pooled grid row used to derive a stable button DOM id.
+     * @param {String}            data.value  Organization login.
      * @returns {Object} Safe VDOM button node tree for the cell.
      */
-    renderOrganizationCell({record, value}) {
+    renderOrganizationCell({record, row, value}) {
         let avatarSrc = EcosystemExplorerController.getAvatarUrl(record?.avatarUrl, 48),
             label     = value || '',
             cn        = [];
@@ -374,6 +489,7 @@ class EcosystemExplorerController extends Controller {
             tag         : 'button',
             'aria-label': `Filter leaderboard by organization ${label}`,
             cls         : ['devindex-eco-org-cell', 'devindex-eco-filter-trigger'],
+            ...(row ? {id: `${row.id}__login-trigger`} : {}),
             type        : 'button',
             cn
         }
@@ -382,12 +498,13 @@ class EcosystemExplorerController extends Controller {
     /**
      * @summary Renders a keyboard-activatable repository button cell split into muted owner prefix and emphasized
      * repository name.
-     * @param {Object} data        Grid renderer payload.
-     * @param {Object} data.record Aggregated repository record.
-     * @param {String} data.value  Repository slug (`owner/name`).
+     * @param {Object}            data        Grid renderer payload.
+     * @param {Object}            data.record Aggregated repository record.
+     * @param {Neo.grid.Row|null} [data.row]  Owning pooled grid row used to derive a stable button DOM id.
+     * @param {String}            data.value  Repository slug (`owner/name`).
      * @returns {Object} Safe VDOM button node tree for the cell.
      */
-    renderRepositoryCell({record, value}) {
+    renderRepositoryCell({record, row, value}) {
         let owner = record?.owner || '',
             name  = record?.name || value || '',
             label = value || (owner ? `${owner}/${name}` : name),
@@ -414,6 +531,7 @@ class EcosystemExplorerController extends Controller {
             tag         : 'button',
             'aria-label': `Filter leaderboard by repository ${label}`,
             cls         : ['devindex-eco-repo-cell', 'devindex-eco-filter-trigger'],
+            ...(row ? {id: `${row.id}__slug-trigger`} : {}),
             type        : 'button',
             cn
         }

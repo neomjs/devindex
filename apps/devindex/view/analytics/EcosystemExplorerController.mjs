@@ -676,7 +676,7 @@ class EcosystemExplorerController extends Controller {
     /**
      * @summary Replaces a Turbo-mode aggregation store's items without deep `Neo.isEqual` array comparisons or the
      * `Store#beforeSetData` `isLoading` short-circuit when two consecutive stream passes produce equal arrays.
-     * Workaround for neomjs/neo#25362 (fixed on Engine `dev` for 14.4 — retire on the 14.4 upgrade).
+     * Required on Engine `14.3.0`; retire on the `14.4` upgrade once `Store#beforeSetData` handles identical stream passes.
      * @param {Neo.data.Store} store Target aggregation store (`organizations` or `repositories`).
      * @param {Object[]}       items Freshly aggregated item array.
      * @static

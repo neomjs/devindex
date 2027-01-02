@@ -164,15 +164,6 @@ class ControlsContainer extends Container {
                     module    : CheckBox,
                     checked   : false,
                     hideLabel : true,
-                    listeners : {change: 'onSponsorsChange'},
-                    reference : 'sponsors-checkbox',
-                    style     : {marginTop: '.3em'},
-                    valueLabel: 'Sponsorable Only',
-                    width     : 200
-                }, {
-                    module    : CheckBox,
-                    checked   : false,
-                    hideLabel : true,
                     listeners : {change: 'onHideAutomationChange'},
                     reference : 'hide-automation-checkbox',
                     style     : {marginTop: '.3em'},

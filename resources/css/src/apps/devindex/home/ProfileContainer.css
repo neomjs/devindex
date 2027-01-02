@@ -1,5 +1,8 @@
 .devindex-profile-container {
-    max-width: 100%;
+    box-sizing: border-box;
+    max-width : 100%;
+    min-width : 0;
+    width     : 100%;
 
     .profile-actions {
         margin-bottom: var(--neo-space-2, 8px);
@@ -125,16 +128,14 @@
         margin-bottom   : var(--neo-space-2, 8px);
         padding         : var(--neo-space-2, 8px) var(--neo-space-3, 12px);
 
-        .profile-unknown-notice-header {
+        .profile-unknown-notice-header,
+        .profile-unknown-notice-link-wrapper {
             background-color: transparent;
             gap             : var(--neo-space-1, 4px);
         }
 
-        .profile-unknown-notice-link-wrapper {
-            background-color: transparent;
-        }
-
-        .profile-unknown-notice-text {
+        .profile-unknown-notice-text,
+        .profile-unknown-notice-link {
             margin     : 0;
             white-space: normal;
             word-break : break-word;
@@ -144,8 +145,6 @@
             color          : var(--neo-color-text-accent);
             font-weight    : 600;
             text-decoration: underline;
-            white-space    : normal;
-            word-break     : break-word;
         }
     }
 

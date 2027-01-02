@@ -131,47 +131,18 @@ class ProfileContainer extends Container {
                 layout              : {ntype: 'vbox', align: 'stretch'},
                 reference           : 'profile-content',
                 items               : [{
-                    ntype    : 'container',
-                    cls      : ['profile-unknown-notice'],
-                    hidden   : true,
-                    layout   : {ntype: 'vbox', align: 'stretch'},
-                    reference: 'unknown-user-notice',
-                    role     : 'status',
-                    vdom     : {'aria-live': 'polite', cn: []},
-                    items    : [{
-                        ntype : 'container',
-                        cls   : ['profile-unknown-notice-header'],
-                        layout: {ntype: 'hbox', align: 'start'},
-                        items : [{
-                            ntype    : 'component',
-                            cls      : ['profile-unknown-notice-text'],
-                            flex     : 1,
-                            reference: 'unknown-user-text',
-                            tag      : 'p',
-                            text     : ''
-                        }, {
-                            module   : Button,
-                            ariaLabel: 'Dismiss developer not found notice',
-                            cls      : ['profile-unknown-notice-dismiss'],
-                            flex     : 'none',
-                            iconCls  : 'fa-solid fa-xmark',
-                            reference: 'unknown-user-dismiss',
-                            ui       : 'ghost'
-                        }]
+                    ntype: 'container', cls: ['profile-unknown-notice'], hidden: true,
+                    layout: {ntype: 'vbox', align: 'stretch'}, reference: 'unknown-user-notice', role: 'status',
+                    vdom: {'aria-live': 'polite', cn: []},
+                    items: [{
+                        ntype: 'container', cls: ['profile-unknown-notice-header'], layout: {ntype: 'hbox', align: 'start'},
+                        items: [
+                            {ntype: 'component', cls: ['profile-unknown-notice-text'], flex: 1, reference: 'unknown-user-text', tag: 'p', text: ''},
+                            {module: Button, ariaLabel: 'Dismiss developer not found notice', cls: ['profile-unknown-notice-dismiss'], flex: 'none', iconCls: 'fa-solid fa-xmark', reference: 'unknown-user-dismiss', ui: 'ghost'}
+                        ]
                     }, {
-                        ntype    : 'component',
-                        cls      : ['profile-unknown-notice-link-wrapper'],
-                        reference: 'unknown-user-link',
-                        vdom     : {
-                            cn: [{
-                                tag   : 'a',
-                                cls   : ['profile-unknown-notice-link'],
-                                href  : 'https://github.com/neomjs/devindex-opt-in',
-                                rel   : 'noopener noreferrer',
-                                target: '_blank',
-                                text  : 'Request inclusion via devindex-opt-in'
-                            }]
-                        }
+                        ntype: 'component', cls: ['profile-unknown-notice-link-wrapper'], reference: 'unknown-user-link',
+                        vdom : {cn: [{tag: 'a', cls: ['profile-unknown-notice-link'], href: 'https://github.com/neomjs/devindex-opt-in', rel: 'noopener noreferrer', target: '_blank', text: 'Request inclusion via devindex-opt-in'}]}
                     }]
                 }, {
                     ntype    : 'component',
@@ -308,7 +279,6 @@ class ProfileContainer extends Container {
     }
 
     /**
-     * @summary Monotonic token preventing overlapping copy-feedback resets when the Copy button is clicked repeatedly.
      * @member {Number} copyFeedbackToken=0
      * @protected
      */
@@ -496,12 +466,8 @@ class ProfileContainer extends Container {
      * @summary Hides the neutral unknown-developer notice.
      */
     hideUnknownUserNotice() {
-        let content = this.profileContent || this.getReference('profile-content'),
-            notice  = content?.getReference('unknown-user-notice');
-
-        if (notice) {
-            notice.hidden = true
-        }
+        let notice = (this.profileContent || this.getReference('profile-content'))?.getReference('unknown-user-notice');
+        notice && (notice.hidden = true)
     }
 
     /**
@@ -520,7 +486,7 @@ class ProfileContainer extends Container {
     }
 
     /**
-     * @summary Caches the live content subtree, binds compare/share/pop-out/re-attach actions, and attaches
+     * @summary Caches the live content subtree, binds compare/pop-out/re-attach actions, and attaches
      * {@link Neo.plugin.Popout} when running inside a SharedWorker.
      */
     onConstructed() {
@@ -556,20 +522,8 @@ class ProfileContainer extends Container {
             me.syncWatchlistButton()
         }
 
-        if (copyBtn) {
-            copyBtn.set({
-                handler     : 'onCopyProfileLinkClick',
-                handlerScope: me
-            });
-            me.syncCopyLinkButton()
-        }
-
-        if (unknownDismissBtn) {
-            unknownDismissBtn.set({
-                handler     : 'onUnknownUserDismissClick',
-                handlerScope: me
-            })
-        }
+        copyBtn && (copyBtn.set({handler: 'onCopyProfileLinkClick', handlerScope: me}), me.syncCopyLinkButton());
+        unknownDismissBtn?.set({handler: 'onUnknownUserDismissClick', handlerScope: me});
 
         if (popoutBtn) {
             popoutBtn.handler = me.openPopout.bind(me)
@@ -602,59 +556,25 @@ class ProfileContainer extends Container {
     }
 
     /**
-     * @summary Copies the canonical `#/home?user=<login>` permalink for `currentRecord` via the main-thread
-     * Clipboard API bridge and announces accessible confirmation feedback.
+     * @summary Copies the canonical `#/home?user=<login>` permalink for `currentRecord` with `"Copied!"` feedback.
      * @returns {Promise<Boolean>}
      */
-    async onCopyProfileLinkClick() {
+    onCopyProfileLinkClick() {
         let me    = this,
             login = me.currentRecord?.login;
-
-        if (!login) {
-            return false
-        }
-
-        let content        = me.profileContent || me.getReference('profile-content'),
-            btn            = content?.getReference('profile-copy-link-button'),
-            status         = content?.getReference('profile-copy-status'),
-            url            = PermalinkService.buildShareUrl({baseUrl: PermalinkService.getShareBaseUrl(me.windowId), state: {user: login}}),
-            targetWindowId = me.isPoppedOut ? (content?.windowId || me.windowId) : me.windowId,
-            token          = ++me.copyFeedbackToken,
-            copied         = false;
-
-        try {
-            copied = Boolean(await Neo.main.DomAccess?.writeClipboardText?.({
-                text    : url,
-                windowId: targetWindowId
-            }))
-        } catch {
-            copied = false
-        }
-
-        if (me.isDestroyed || me.copyFeedbackToken !== token) {
-            return copied
-        }
-
-        if (copied) {
-            btn?.set({
-                iconCls: 'fa-solid fa-check',
-                text   : 'Copied!'
-            });
-
-            if (status) {
-                status.text = 'Copied! Profile link copied to clipboard.'
-            }
-        } else if (status) {
-            status.text = 'Could not copy profile link.'
-        }
-
-        await me.timeout(2000);
-
-        if (!me.isDestroyed && me.copyFeedbackToken === token) {
-            me.syncCopyLinkButton()
-        }
-
-        return copied
+        if (!login) return Promise.resolve(false);
+        let content = me.profileContent || me.getReference('profile-content');
+        return PermalinkService.copyWithFeedback({
+            button     : content?.getReference('profile-copy-link-button'),
+            failText   : 'Could not copy profile link.',
+            onReset    : () => me.syncCopyLinkButton(),
+            owner      : me,
+            status     : content?.getReference('profile-copy-status'),
+            successText: 'Copied! Profile link copied to clipboard.',
+            tokenKey   : 'copyFeedbackToken',
+            url        : PermalinkService.buildShareUrl({user: login, windowId: me.windowId}),
+            windowId   : me.isPoppedOut ? (content?.windowId || me.windowId) : me.windowId
+        })
     }
 
     /**
@@ -674,14 +594,12 @@ class ProfileContainer extends Container {
     }
 
     /**
-     * @summary Dismisses the neutral unknown-developer notice and clears any stale `user` permalink state.
+     * @summary Dismisses the neutral unknown-developer notice and clears any pending user lookup state.
      * @protected
      */
     onUnknownUserDismissClick() {
-        let me = this;
-
-        me.hideUnknownUserNotice();
-        me.getController()?.onUnknownUserNoticeDismissed()
+        this.hideUnknownUserNotice();
+        this.getController()?.onUnknownUserNoticeDismissed?.()
     }
 
     /**
@@ -749,25 +667,16 @@ class ProfileContainer extends Container {
     }
 
     /**
-     * @summary Displays a neutral, dismissible notice when a deep-linked login is not present in the top 50,000 index,
-     * without inferring or exposing opt-out status.
+     * @summary Displays a neutral, dismissible notice when a deep-linked login is absent from the top 50,000 index.
      * @param {String} login Requested GitHub login.
      */
     showUnknownUserNotice(login) {
-        let me      = this,
-            content = me.profileContent || me.getReference('profile-content'),
+        let content = this.profileContent || this.getReference('profile-content'),
             notice  = content?.getReference('unknown-user-notice'),
             text    = content?.getReference('unknown-user-text'),
             cleaned = PermalinkService.normalizeLogin(login);
-
-        if (!notice || !cleaned) {
-            return
-        }
-
-        if (text) {
-            text.text = `@${cleaned} is not currently in the top 50,000 indexed developers.`
-        }
-
+        if (!notice || !cleaned) return;
+        text && (text.text = `@${cleaned} is not currently in the top 50,000 indexed developers.`);
         notice.hidden = false
     }
 
@@ -839,18 +748,13 @@ class ProfileContainer extends Container {
             status  = content?.getReference('profile-copy-status'),
             login   = me.currentRecord?.login || '';
 
-        if (btn) {
-            btn.set({
-                ariaLabel: login ? `Copy canonical profile link for @${login}` : 'Copy canonical profile link',
-                disabled : !login,
-                iconCls  : 'fa-solid fa-link',
-                text     : 'Copy Profile Link'
-            })
-        }
-
-        if (status) {
-            status.text = ''
-        }
+        btn?.set({
+            ariaLabel: login ? `Copy canonical profile link for @${login}` : 'Copy canonical profile link',
+            disabled : !login,
+            iconCls  : 'fa-solid fa-link',
+            text     : 'Copy Profile Link'
+        });
+        status && (status.text = '')
     }
 
     /**
@@ -924,10 +828,7 @@ class ProfileContainer extends Container {
         me.syncCompareButton();
         me.syncWatchlistButton();
         me.syncCopyLinkButton();
-
-        if (record) {
-            me.hideUnknownUserNotice()
-        }
+        record && me.hideUnknownUserNotice();
 
         if (!content || !wrapper || !holder || !header) {
             return

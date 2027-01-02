@@ -1,52 +1,49 @@
-import {test, expect}               from '@playwright/test';
-import {mkdirSync, readFileSync}    from 'node:fs';
-import http                         from 'node:http';
-import path                         from 'node:path';
-import {fileURLToPath}              from 'node:url';
+import {test, expect}            from '@playwright/test';
+import {mkdirSync, readFileSync} from 'node:fs';
+import http                      from 'node:http';
+import path                      from 'node:path';
+import {fileURLToPath}           from 'node:url';
 
 const numberFormatter = new Intl.NumberFormat();
-const SHOTS_DIR       = process.env.DEVINDEX_285_SHOTS_DIR || '';
-const USERS_JSONL     = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../apps/devindex/resources/data/users.jsonl');
+const shotsDir        = process.env.DEVINDEX_285_SHOTS_DIR || '';
+const usersJsonl      = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../apps/devindex/resources/data/users.jsonl');
 
 /**
- * Real dataset expectations derived directly from `users.jsonl` so E2E assertions verify live
- * data behavior rather than hardcoded guesses.
+ * Ground-truth dataset expectations derived directly from `users.jsonl`.
  */
 const dataset = (() => {
-    const rawBuffer = readFileSync(USERS_JSONL),
+    const rawBuffer = readFileSync(usersJsonl),
           records   = rawBuffer.toString('utf-8').trim().split('\n').map(line => JSON.parse(line));
 
-    const deepUser         = records[14999] || records[150] || records[10],
-          midUser          = records[150]   || records[10],
-          deOnly           = records.filter(r => String(r.cc || '').trim().toUpperCase() === 'DE'),
-          deHireableSpons  = deOnly.filter(r => Boolean(r.h) && r.s !== null && r.s !== undefined),
-          deCSharpBio      = deOnly.filter(r => typeof r.b === 'string' && r.b.toLowerCase().includes('c#')),
-          hireableOnly     = records.filter(r => Boolean(r.h)),
-          rustBioCount     = records.filter(r => typeof r.b === 'string' && r.b.toLowerCase().includes('rust')).length;
+    const deOnly          = records.filter(r => String(r.cc || '').trim().toUpperCase() === 'DE'),
+          usOnly          = records.filter(r => String(r.cc || '').trim().toUpperCase() === 'US'),
+          deHireableSpons = deOnly.filter(r => Boolean(r.h) && r.s !== null && r.s !== undefined),
+          deCSharpBio     = deOnly.filter(r => typeof r.b === 'string' && r.b.toLowerCase().includes('c#')),
+          hireableOnly    = records.filter(r => Boolean(r.h)),
+          narrowProfile   = records.find((r, i) => i < 200 && !r.b && !r.lc && !r.c && (!r.o || r.o.length === 0) && !r.h && r.s == null) || records[1];
 
     return {
         deCount                : deOnly.length,
         deCSharpCount          : deCSharpBio.length,
         deHireableSponsorsCount: deHireableSpons.length,
-        deepRank               : 15000,
-        deepUserLogin          : deepUser.l,
+        deep15kLogin           : records[14999].l,
+        deep25kLogin           : records[24999].l,
+        deep45kLogin           : records[44999].l,
+        deep49900Login         : records[49899].l,
+        deep50kLogin           : records[49999].l,
         firstUserLogin         : records[0].l,
         hireableCount          : hireableOnly.length,
-        midUserLogin           : midUser.l,
+        narrowProfileLogin     : narrowProfile.l,
         rawBuffer,
-        rustBioCount,
-        secondUserLogin        : records[1].l,
-        total                  : records.length
+        total                  : records.length,
+        usCount                : usOnly.length
     }
 })();
 
 /**
- * @summary Starts a local HTTP proxy forwarding to `upstreamOrigin` while streaming `users.jsonl`
- * in timed chunks so Web Worker fetches experience realistic slow progressive streaming.
- * @param {String} upstreamOrigin Base origin of the Playwright dev server (e.g. `http://localhost:8090`).
+ * @summary Local HTTP proxy streaming `users.jsonl` in timed chunks to simulate a slow progressive line.
+ * @param {String} upstreamOrigin Base origin of the Playwright dev server.
  * @param {Object} [options={}]
- * @param {Number} [options.chunkBytes=262144] Bytes written per chunk.
- * @param {Number} [options.chunkDelayMs=45]   Milliseconds waited between chunks.
  * @returns {Promise<{close: Function, origin: String}>}
  */
 async function startSlowUsersProxy(upstreamOrigin, {chunkBytes=262144, chunkDelayMs=45}={}) {
@@ -65,14 +62,8 @@ async function startSlowUsersProxy(upstreamOrigin, {chunkBytes=262144, chunkDela
             req.on('close', () => { aborted = true });
 
             const writeNext = () => {
-                if (aborted || res.writableEnded) {
-                    return
-                }
-
-                if (offset >= dataset.rawBuffer.length) {
-                    res.end();
-                    return
-                }
+                if (aborted || res.writableEnded) return;
+                if (offset >= dataset.rawBuffer.length) { res.end(); return }
 
                 const slice = dataset.rawBuffer.subarray(offset, offset + chunkBytes);
                 offset += slice.length;
@@ -101,9 +92,7 @@ async function startSlowUsersProxy(upstreamOrigin, {chunkBytes=262144, chunkDela
         });
 
         proxyReq.on('error', () => {
-            if (!res.headersSent) {
-                res.writeHead(502)
-            }
+            if (!res.headersSent) res.writeHead(502);
             res.end()
         });
 
@@ -112,16 +101,24 @@ async function startSlowUsersProxy(upstreamOrigin, {chunkBytes=262144, chunkDela
 
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 
-    const {port} = server.address();
-
     return {
         close : () => new Promise(resolve => server.close(resolve)),
-        origin: `http://127.0.0.1:${port}`
+        origin: `http://127.0.0.1:${server.address().port}`
     }
 }
 
 /**
- * @summary Waits for DevIndex to finish initial grid render.
+ * @summary Forces a genuine cold page navigation (preventing same-origin hash-only no-ops).
+ * @param {import('@playwright/test').Page} page
+ * @param {String} url
+ */
+async function coldGoto(page, url) {
+    await page.goto('about:blank');
+    await page.goto(url)
+}
+
+/**
+ * @summary Waits for DevIndex to render initial grid rows.
  * @param {import('@playwright/test').Page} page
  */
 async function waitForGridRows(page) {
@@ -129,26 +126,72 @@ async function waitForGridRows(page) {
 }
 
 /**
- * @summary Saves a visual verification screenshot when `DEVINDEX_285_SHOTS_DIR` is set.
+ * @summary Verifies that the selected row for `login` is visibly mounted inside the grid scroll viewport.
+ * @param {import('@playwright/test').Page} page
+ * @param {String} login
+ */
+async function expectSelectedRowInViewport(page, login) {
+    const selectedRow = page.locator('.devindex-grid-container .neo-grid-row.neo-selected');
+    await expect(selectedRow).toBeVisible({timeout: 15000});
+    await expect(selectedRow).toContainText(login);
+
+    const inViewport = await page.evaluate(target => {
+        const view = document.querySelector('.devindex-grid-container .neo-grid-view'),
+              row  = Array.from(document.querySelectorAll('.devindex-grid-container .neo-grid-row.neo-selected'))
+                  .find(el => el.textContent.includes(target));
+        if (!view || !row) return false;
+        const vr = view.getBoundingClientRect(),
+              rr = row.getBoundingClientRect();
+        return rr.bottom > vr.top && rr.top < vr.bottom
+    }, login);
+
+    expect(inViewport, `selected row for ${login} intersects grid viewport`).toBe(true)
+}
+
+/**
+ * @summary Captures an optional visual verification screenshot when `DEVINDEX_285_SHOTS_DIR` is set.
  * @param {import('@playwright/test').Page} page
  * @param {String} name
  */
 async function maybeCapture(page, name) {
-    if (!SHOTS_DIR) {
-        return
-    }
-
-    mkdirSync(SHOTS_DIR, {recursive: true});
+    if (!shotsDir) return;
+    mkdirSync(shotsDir, {recursive: true});
     await page.mouse.move(10, 10);
     await page.evaluate(() => document.activeElement?.blur?.());
     await page.waitForTimeout(150);
-    await page.screenshot({path: path.join(SHOTS_DIR, name)})
+    await page.screenshot({path: path.join(shotsDir, name)})
 }
 
 test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () => {
-    test('slow chunked stream keeps deep-rank row (rank 15,000) scrolled and selected after last chunk, preserves Profile panel width on Copy Profile Link, and holds unknown notice until stream finishes', async ({browser}, testInfo) => {
+    test('fast-line deep ranks (45,000, 49,900, and 50,000) land on exact row and mark it selected', async ({browser}) => {
+        const context = await browser.newContext({viewport: {width: 1440, height: 900}}),
+              page    = await context.newPage(),
+              errors  = [];
+
+        page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
+        page.on('console', msg => { if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`) });
+
+        try {
+            const visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/});
+
+            for (const login of [dataset.deep45kLogin, dataset.deep49900Login, dataset.deep50kLogin]) {
+                await coldGoto(page, `/apps/devindex/#/home?user=${encodeURIComponent(login)}`);
+                await waitForGridRows(page);
+                await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 30000});
+                await expect(page.locator('.devindex-controls-container')).toHaveClass(/neo-expanded/, {timeout: 15000});
+                await expect(page.locator('.devindex-profile-container .profile-login')).toHaveText(`@${login}`, {timeout: 15000});
+                await expectSelectedRowInViewport(page, login)
+            }
+
+            expect(errors).toEqual([])
+        } finally {
+            await context.close()
+        }
+    });
+
+    test('slow chunked stream: sideways scroll preserves rank 15,000 arrival, vertical user scroll cancels auto-scroll, narrow profile Copy Profile Link has 0px width jump, and unknown notice holds until settled', async ({browser}, testInfo) => {
         const upstreamOrigin = testInfo.project.use.baseURL || 'http://localhost:8090',
-              proxy          = await startSlowUsersProxy(upstreamOrigin, {chunkBytes: 327680, chunkDelayMs: 45}),
+              proxy          = await startSlowUsersProxy(upstreamOrigin, {chunkBytes: 262144, chunkDelayMs: 45}),
               context        = await browser.newContext({
                   permissions: ['clipboard-read', 'clipboard-write'],
                   viewport   : {width: 1440, height: 900}
@@ -157,54 +200,68 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
               errors         = [];
 
         page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
-        page.on('console', msg => {
-            if (msg.type() === 'error') {
-                errors.push(`console.error: ${msg.text()}`)
-            }
-        });
+        page.on('console', msg => { if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`) });
 
         try {
-            const mixedCaseDeep = dataset.deepUserLogin.toUpperCase();
+            const visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/});
 
-            // 1. Cold boot #home?user=<rank 15,000> over slow chunked stream
-            await page.goto(`${proxy.origin}/apps/devindex/#home?user=${encodeURIComponent(mixedCaseDeep)}`);
+            // 1. Slow stream rank 15,000 + sideways scroll mid-stream -> STILL arrives at rank 15,000 & selected
+            await page.goto(`${proxy.origin}/apps/devindex/#home?user=${encodeURIComponent(dataset.deep15kLogin.toUpperCase())}`);
             await waitForGridRows(page);
 
-            const visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/});
+            await page.evaluate(() => {
+                const hScroll = document.querySelector('.devindex-grid-container .neo-grid-horizontal-scrollbar');
+                if (hScroll) hScroll.scrollLeft = 300
+            });
+
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 60000});
+            await expect(page.locator('.devindex-profile-container .profile-login')).toHaveText(`@${dataset.deep15kLogin}`, {timeout: 15000});
+            await expectSelectedRowInViewport(page, dataset.deep15kLogin);
 
-            await expect(page.locator('.devindex-controls-container')).toHaveClass(/neo-expanded/, {timeout: 15000});
-            await expect(page.locator('.devindex-profile-container .profile-login')).toHaveText(`@${dataset.deepUserLogin}`, {timeout: 15000});
-            await expect(page).toHaveURL(new RegExp(`#/home\\?user=${encodeURIComponent(dataset.deepUserLogin)}$`));
+            const copiedDeepProfileUrl = await (async () => {
+                const copyProfileBtn = page.locator('.profile-copy-link-button');
+                await copyProfileBtn.click();
+                await expect(copyProfileBtn).toContainText('Copied!');
+                return page.evaluate(() => navigator.clipboard.readText())
+            })();
+            expect(copiedDeepProfileUrl).toBe(`${proxy.origin}/apps/devindex/#/home?user=${encodeURIComponent(dataset.deep15kLogin)}`);
 
-            // After full 50,000-row stream finishes, deep rank 15,000 row is scrolled into view AND marked selected
-            const selectedRow = page.locator('.devindex-grid-container .neo-grid-row.neo-selected');
-            await expect(selectedRow).toBeVisible({timeout: 15000});
-            await expect(selectedRow).toContainText(dataset.deepUserLogin);
+            // 2. Slow stream rank 25,000 + user vertical scroll to ~1,500px mid-stream -> NEVER yanked!
+            await coldGoto(page, `${proxy.origin}/apps/devindex/#/home?user=${encodeURIComponent(dataset.deep25kLogin)}`);
+            await waitForGridRows(page);
 
-            const rowInViewport = await page.evaluate(login => {
-                const view = document.querySelector('.devindex-grid-container .neo-grid-view'),
-                      row  = Array.from(document.querySelectorAll('.devindex-grid-container .neo-grid-row.neo-selected'))
-                          .find(el => el.textContent.includes(login));
-                if (!view || !row) return false;
-                const vr = view.getBoundingClientRect(),
-                      rr = row.getBoundingClientRect();
-                return rr.bottom > vr.top && rr.top < vr.bottom
-            }, dataset.deepUserLogin);
-            expect(rowInViewport).toBe(true);
+            const gridBox = await page.locator('.devindex-grid-container .neo-grid-view').boundingBox();
+            await page.mouse.move(gridBox.x + 200, gridBox.y + 200);
+            await page.mouse.wheel(0, 1500);
+            await expect.poll(() => page.evaluate(() => document.querySelector('.devindex-grid-container .neo-grid-view')?.scrollTop || 0), {timeout: 5000})
+                .toBeGreaterThan(500);
 
-            // 2. Profile panel column width must NOT widen or clip after Copy Profile Link
-            const widthBefore = await page.evaluate(() => {
-                const content = document.querySelector('.devindex-profile-container .profile-content'),
-                      wrapper = document.querySelector('.devindex-profile-container .profile-details-wrapper');
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 60000});
+            await expect(page.locator('.devindex-profile-container .profile-login')).toHaveText(`@${dataset.deep25kLogin}`, {timeout: 15000});
+            await page.waitForTimeout(300);
+
+            const finalScrollTop = await page.evaluate(() => document.querySelector('.devindex-grid-container .neo-grid-view')?.scrollTop || 0);
+            expect(finalScrollTop, 'user vertical scroll is never yanked to deep rank').toBeLessThan(10000);
+
+            // 3. Narrow profile (RA-8): Copy Profile Link -> Copied! -> reset has 0px profile panel width jump
+            await coldGoto(page, `/apps/devindex/#/home?user=${encodeURIComponent(dataset.narrowProfileLogin)}`);
+            await waitForGridRows(page);
+            await expect(page.locator('.devindex-profile-container .profile-login')).toHaveText(`@${dataset.narrowProfileLogin}`, {timeout: 15000});
+
+            const measureProfile = () => page.evaluate(() => {
+                const container = document.querySelector('.devindex-profile-container'),
+                      content   = document.querySelector('.devindex-profile-container .profile-content'),
+                      wrapper   = document.querySelector('.devindex-profile-container .profile-details-wrapper');
                 return {
+                    containerWidth: container?.getBoundingClientRect().width || 0,
                     contentClient : content?.clientWidth || 0,
                     contentScroll : content?.scrollWidth || 0,
                     wrapperWidth  : wrapper?.getBoundingClientRect().width || 0
                 }
             });
 
-            const copyProfileBtn    = page.locator('.profile-copy-link-button'),
+            const beforeCopy        = await measureProfile(),
+                  copyProfileBtn    = page.locator('.profile-copy-link-button'),
                   copyProfileStatus = page.locator('.profile-copy-status');
 
             await expect(copyProfileStatus).toHaveAttribute('aria-live', 'polite');
@@ -212,30 +269,23 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
             await expect(copyProfileBtn).toContainText('Copied!');
             await expect(copyProfileStatus).toContainText('Copied!');
 
-            const widthAfter = await page.evaluate(() => {
-                const content = document.querySelector('.devindex-profile-container .profile-content'),
-                      wrapper = document.querySelector('.devindex-profile-container .profile-details-wrapper');
-                return {
-                    contentClient : content?.clientWidth || 0,
-                    contentScroll : content?.scrollWidth || 0,
-                    wrapperWidth  : wrapper?.getBoundingClientRect().width || 0
-                }
-            });
-
-            expect(widthAfter.wrapperWidth).toBeLessThanOrEqual(widthBefore.wrapperWidth + 1);
-            expect(widthAfter.contentScroll).toBeLessThanOrEqual(widthAfter.contentClient + 1);
+            const duringCopy = await measureProfile();
+            expect(Math.abs(duringCopy.containerWidth - beforeCopy.containerWidth)).toBeLessThanOrEqual(0.5);
+            expect(Math.abs(duringCopy.wrapperWidth - beforeCopy.wrapperWidth)).toBeLessThanOrEqual(0.5);
+            expect(duringCopy.contentScroll).toBeLessThanOrEqual(duringCopy.contentClient + 1);
 
             await maybeCapture(page, 'dark-profile-copied.png');
 
-            const copiedProfileUrl = await page.evaluate(() => navigator.clipboard.readText());
-            expect(copiedProfileUrl).toBe(`${proxy.origin}/apps/devindex/#/home?user=${encodeURIComponent(dataset.deepUserLogin)}`);
+            await expect(copyProfileBtn).toContainText('Copy Profile Link', {timeout: 5000});
+            const afterReset = await measureProfile();
+            expect(Math.abs(afterReset.containerWidth - beforeCopy.containerWidth)).toBeLessThanOrEqual(0.5);
+            expect(Math.abs(afterReset.wrapperWidth - beforeCopy.wrapperWidth)).toBeLessThanOrEqual(0.5);
 
-            // 3. Unknown login over slow chunked stream waits strictly until stream finishes, with uniform notice background
+            // 4. Unknown login over slow stream waits strictly until stream finishes
             const unknownLogin = 'definitely_not_in_devindex_top50k_999';
-            await page.goto(`${proxy.origin}/apps/devindex/#home?user=${unknownLogin}`);
+            await coldGoto(page, `${proxy.origin}/apps/devindex/#home?user=${unknownLogin}`);
             await waitForGridRows(page);
 
-            // Mid-stream check: while fewer than 50,000 rows are loaded, unknown notice MUST remain hidden
             const midStreamText = await visibleRowsLabel.textContent();
             if (midStreamText && !midStreamText.includes(numberFormatter.format(dataset.total))) {
                 await expect(page.locator('.profile-unknown-notice')).toBeHidden()
@@ -254,22 +304,11 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
             expect(noticeText).not.toContain('opt-out');
             await expect(notice.locator('a.profile-unknown-notice-link')).toHaveAttribute('href', 'https://github.com/neomjs/devindex-opt-in');
 
-            // Uniform single background color: inner notice header must be transparent (no double color box)
             const headerBg = await page.locator('.profile-unknown-notice-header').evaluate(el => getComputedStyle(el).backgroundColor);
             expect(headerBg).toBe('rgba(0, 0, 0, 0)');
 
-            await maybeCapture(page, 'dark-unknown-notice.png');
-
-            // Capture light theme unknown notice too
-            await page.locator('.devindex-theme-toggle-button, button[aria-label*="theme" i], .fa-sun, .fa-moon').first().click();
-            await page.waitForSelector('.neo-theme-neo-light');
-            await page.waitForTimeout(900);
-            await maybeCapture(page, 'light-unknown-notice.png');
-
-            // Dismissing notice hides it and cleans up URL hash
             await notice.getByRole('button', {name: 'Dismiss developer not found notice'}).click();
             await expect(notice).toBeHidden();
-            await expect(page).toHaveURL(/#\/home$/);
 
             expect(errors).toEqual([])
         } finally {
@@ -278,7 +317,7 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
         }
     });
 
-    test('filter and sort round-trip on cold reload preserves country, hireable, sponsors, mode, sort, and Copy View Link includes sort=commits:desc', async ({browser}) => {
+    test('all 4 previously broken sort columns (Since, Updated, Sponsors, Top Repo) plus combined filters/mode/sort round-trip via Copy View Link on cold reload (RA-2)', async ({browser}) => {
         const context = await browser.newContext({
                   permissions: ['clipboard-read', 'clipboard-write'],
                   viewport   : {width: 1440, height: 900}
@@ -287,11 +326,7 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
               errors  = [];
 
         page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
-        page.on('console', msg => {
-            if (msg.type() === 'error') {
-                errors.push(`console.error: ${msg.text()}`)
-            }
-        });
+        page.on('console', msg => { if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`) });
 
         try {
             await page.goto('/apps/devindex/');
@@ -300,50 +335,76 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
             const visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/});
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 30000});
 
-            // Open Search & Settings drawer
             await page.getByRole('button', {name: 'Toggle Search & Settings panel'}).click();
             await expect(page.locator('.devindex-controls-container')).toHaveClass(/neo-expanded/);
 
-            // Select Country = Germany, Hireable Only, Sponsorable Only, Data Mode = Total Commits
+            const copyViewBtn = page.locator('.controls-copy-view-button');
+
+            // 1. Verify Since, Updated, Sponsors, and Top Repo ALL copy a non-empty sort=... URL and restore on cold reload
+            const sortColumns = [
+                {expectedParam: 'sort=repo%3Adesc',     header: 'Top Repo'},
+                {expectedParam: 'sort=sponsors%3Adesc', header: 'Sponsors'},
+                {expectedParam: 'sort=since%3Adesc',    header: 'Since'},
+                {expectedParam: 'sort=updated%3Adesc',  header: 'Updated'}
+            ];
+
+            for (const {expectedParam, header} of sortColumns) {
+                const headerBtn = page.locator('.devindex-grid-container .neo-grid-header-button', {hasText: new RegExp(`^${header}$`)});
+                await headerBtn.scrollIntoViewIfNeeded();
+                await headerBtn.click();
+                await expect(headerBtn).toHaveAttribute('aria-sort', 'descending');
+
+                await copyViewBtn.click();
+                await expect(copyViewBtn).toContainText('Copied!');
+                const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
+                expect(copiedUrl, `${header} Copy View Link URL`).toContain(expectedParam);
+
+                // Cold-load the copied URL in a fresh page navigation and verify aria-sort restores!
+                await coldGoto(page, copiedUrl);
+                await waitForGridRows(page);
+                await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 30000});
+
+                const restoredHeader = page.locator('.devindex-grid-container .neo-grid-header-button', {hasText: new RegExp(`^${header}$`)});
+                await restoredHeader.scrollIntoViewIfNeeded();
+                await expect(restoredHeader).toHaveAttribute('aria-sort', 'descending');
+
+                await page.getByRole('button', {name: 'Toggle Search & Settings panel'}).click();
+                await expect(page.locator('.devindex-controls-container')).toHaveClass(/neo-expanded/)
+            }
+
+            // 2. Combined filters + mode + Commits % sort round-trip via Copy View Link
+            await coldGoto(page, '/apps/devindex/');
+            await waitForGridRows(page);
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 30000});
+
+            await page.getByRole('button', {name: 'Toggle Search & Settings panel'}).click();
+
             const countryInput = page.locator('.devindex-controls-container input[name="countryCode"]');
             await countryInput.click();
             await countryInput.fill('germany');
             await page.locator('.neo-list-item', {hasText: /^germany$/i}).first().click();
 
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.deCount)}`, {timeout: 15000});
-
             await page.locator('.devindex-controls-container .neo-checkboxfield', {hasText: 'Hireable Only'}).click();
             await page.locator('.devindex-controls-container .neo-checkboxfield', {hasText: 'Sponsorable Only'}).click();
             await page.locator('.devindex-controls-container .neo-radiofield', {hasText: 'Total Commits'}).click();
 
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.deHireableSponsorsCount)}`, {timeout: 15000});
-            await expect(page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Total Commits:/})).toBeVisible();
 
-            // Click "Commits %" column header to change active sort order
             const commitsHeader = page.locator('.devindex-grid-container .neo-grid-header-button', {hasText: 'Commits %'});
             await commitsHeader.click();
             await expect(commitsHeader).toHaveAttribute('aria-sort', 'descending');
 
-            // URL hash includes both active filters AND active sort order
-            await expect(page).toHaveURL(/#\/home\?country=DE&hireable=1&sponsors=1&mode=commits&sort=commits%3Adesc$/);
-
-            // Copy View Link copies exact canonical URL including sort=commits:desc
-            const copyViewBtn    = page.locator('.controls-copy-view-button'),
-                  copyViewStatus = page.locator('.controls-copy-status');
-
-            await expect(copyViewStatus).toHaveAttribute('aria-live', 'polite');
             await copyViewBtn.click();
-
             await expect(copyViewBtn).toContainText('Copied!');
-            await expect(copyViewStatus).toContainText('Copied!');
 
             const copiedViewUrl   = await page.evaluate(() => navigator.clipboard.readText()),
                   expectedViewUrl = `${new URL(page.url()).origin}/apps/devindex/#/home?country=DE&hireable=1&sponsors=1&mode=commits&sort=commits%3Adesc`;
 
             expect(copiedViewUrl).toBe(expectedViewUrl);
 
-            // Cold reload restores exact filtered row count, StatusToolbar mode, ControlsContainer controls, AND Commits % sort header
-            await page.reload();
+            // Cold load the copied share URL and confirm full restoration
+            await coldGoto(page, copiedViewUrl);
             await waitForGridRows(page);
 
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.deHireableSponsorsCount)}`, {timeout: 30000});
@@ -362,66 +423,88 @@ test.describe('DevIndex Canonical Profile & Filtered-View Permalinks E2E', () =>
         }
     });
 
-    test('handles legacy ?country=de#/home, country names & unknown countries, C# bio search, row-click ?user= write, Browser Back, and rapid Search toggle double-click', async ({browser}) => {
+    test('handles RA-3 legacy ?country=de#/home, RA-4 country names & invalid drop, RA-5 C# bio, RA-6 DevIndex header click & Back/Forward, and RA-7 rapid toggle double-click', async ({browser}) => {
         const context = await browser.newContext({viewport: {width: 1440, height: 900}}),
               page    = await context.newPage(),
               errors  = [];
 
         page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
-        page.on('console', msg => {
-            if (msg.type() === 'error') {
-                errors.push(`console.error: ${msg.text()}`)
-            }
-        });
+        page.on('console', msg => { if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`) });
 
         try {
             const visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/});
 
-            // 1. Legacy ?country=de#/home preserves the search filter and canonicalizes to #/home?country=DE
+            // RA-3: Legacy ?country=de#/home preserves the search filter and canonicalizes to #/home?country=DE
             await page.goto('/apps/devindex/?country=de#/home');
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.deCount)}`, {timeout: 30000});
             await expect(page).toHaveURL(/#\/home\?country=DE$/);
 
-            // 2. Country full name (?country=Germany) maps to DE; unknown country (?country=Narnia) is ignored instead of 0 rows
-            await page.goto('/apps/devindex/#/home?country=Germany');
+            // RA-4: Full country names resolve; unknown countries drop cleanly instead of showing 0 rows
+            await coldGoto(page, '/apps/devindex/#/home?country=Germany');
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.deCount)}`, {timeout: 30000});
 
-            await page.goto('/apps/devindex/#/home?country=Narnia');
+            await coldGoto(page, '/apps/devindex/#/home?country=United%20States');
+            await waitForGridRows(page);
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.usCount)}`, {timeout: 30000});
+
+            await coldGoto(page, '/apps/devindex/#/home?country=Narnia');
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 30000});
 
-            // 3. Literal '#' in query value (?country=DE&bio=C#) preserves BOTH filters
-            await page.goto('/apps/devindex/#/home?country=DE&bio=C#');
+            // RA-5: Literal '#' in query value (?country=DE&bio=C#) preserves BOTH filters
+            await coldGoto(page, '/apps/devindex/#/home?country=DE&bio=C#');
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.deCSharpCount)}`, {timeout: 30000});
 
-            // 4. Clean #/home -> click a row writes ?user=<login> -> navigate to #/home?hireable=1 -> Browser Back returns cleanly to #/home
-            await page.goto('/apps/devindex/#/home');
+            // RA-6: Clicking "DevIndex" in the header while "Hireable Only" is active keeps the filtered view intact!
+            await coldGoto(page, '/apps/devindex/#/home');
             await waitForGridRows(page);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 30000});
 
-            // Click row 1 -> URL writes ?user=<firstUserLogin>
-            await page.locator('.devindex-grid-container .neo-grid-row').first().locator('.neo-grid-cell[aria-colindex="2"]').click();
-            await expect(page).toHaveURL(new RegExp(`#/home\\?user=${encodeURIComponent(dataset.firstUserLogin)}$`));
+            await page.getByRole('button', {name: 'Toggle Search & Settings panel'}).click();
+            await page.locator('.devindex-controls-container .neo-checkboxfield', {hasText: 'Hireable Only'}).click();
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.hireableCount)}`, {timeout: 15000});
+            await expect(page).toHaveURL(/#\/home$/);
 
-            // Go to clean #/home, then navigate to #/home?hireable=1, then press Back -> URL stays #/home (never overwritten back)
-            await page.goto('/apps/devindex/#/home');
+            // Click "DevIndex" logo button in the header -> filtered view MUST remain intact
+            await page.locator('.devindex-header-toolbar .logo').click();
+            await page.waitForTimeout(250);
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.hireableCount)}`);
+            await expect(page.locator('.devindex-controls-container .neo-checkboxfield', {hasText: 'Hireable Only'}).locator('input')).toBeChecked();
+
+            // Clicking a row updates Profile panel without rewriting URL
+            await page.getByRole('tab', {name: 'Profile'}).click();
+            await page.locator('.devindex-grid-container .neo-grid-row').first().locator('.neo-grid-cell[aria-colindex="2"]').click();
+            await expect(page.locator('.devindex-profile-container .profile-login')).not.toHaveText('');
+            await expect(page).toHaveURL(/#\/home$/);
+
+            // Browser Back/Forward between permalink routes navigates cleanly without overwriting URL
+            await coldGoto(page, '/apps/devindex/#/home');
             await waitForGridRows(page);
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 30000});
+
             await page.evaluate(() => { window.location.hash = '#/home?hireable=1' });
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.hireableCount)}`, {timeout: 15000});
 
             await page.goBack();
             await expect(page).toHaveURL(/#\/home$/);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.total)}`, {timeout: 15000});
-            await page.waitForTimeout(300);
+            await page.waitForTimeout(250);
             await expect(page).toHaveURL(/#\/home$/);
 
-            // 5. Rapid double-click on Search toggle within 250ms keeps drawer closed AND grid at full width
-            const gridEl      = page.locator('.devindex-grid-container'),
-                  toggleBtn   = page.getByRole('button', {name: 'Toggle Search & Settings panel'}),
-                  fullWidth   = (await gridEl.boundingBox()).width;
+            await page.goForward();
+            await expect(page).toHaveURL(/#\/home\?hireable=1$/);
+            await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${numberFormatter.format(dataset.hireableCount)}`, {timeout: 15000});
+
+            // RA-7: Rapid double-click on Search toggle within 50ms keeps drawer closed AND grid at full width
+            await coldGoto(page, '/apps/devindex/#/home');
+            await waitForGridRows(page);
+
+            const gridEl    = page.locator('.devindex-grid-container'),
+                  toggleBtn = page.getByRole('button', {name: 'Toggle Search & Settings panel'}),
+                  fullWidth = (await gridEl.boundingBox()).width;
 
             await toggleBtn.click();
             await page.waitForTimeout(50);

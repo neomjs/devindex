@@ -261,24 +261,6 @@ class Contributors extends Store {
     }
 
     /**
-     * @summary Matches a raw contributor object or hydrated Record with GitHub Sponsors enabled (`s != null`).
-     * @param {Object}       data       Filter callback payload.
-     * @param {Object}       data.item  Raw contributor POJO or hydrated `Contributor` record.
-     * @param {Boolean|null} data.value When truthy, excludes contributors without a Sponsors profile.
-     * @returns {Boolean} True when the item should be excluded.
-     * @static
-     */
-    static filterByHasSponsors({item, value}) {
-        if (!value) {
-            return false
-        }
-
-        let sponsors = item.isRecord ? item.hasSponsors : (item.s ?? item.hasSponsors);
-
-        return sponsors === null || sponsors === undefined
-    }
-
-    /**
      * @summary Matches a raw contributor object or hydrated Record against an organization login filter.
      * @param {Object}      data       Filter callback payload.
      * @param {Object}      data.item  Raw contributor POJO or hydrated `Contributor` record.
@@ -427,9 +409,7 @@ class Contributors extends Store {
                     let item  = sourceItems[i],
                         login = item?.login ?? item?.l;
 
-                    if (login) {
-                        me.loginIndex.set(String(login).toLowerCase(), login)
-                    }
+                    login && me.loginIndex.set(String(login).toLowerCase(), login)
                 }
 
                 canonical = me.loginIndex.get(lower)

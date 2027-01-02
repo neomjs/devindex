@@ -159,10 +159,36 @@ class ProfileContainer extends Container {
                             }]
                         }
                     }, {
+                        ntype    : 'component',
+                        cls      : ['profile-hireable-badge'],
+                        hidden   : true,
+                        reference: 'profile-hireable-badge',
+                        vdom     : {
+                            tag: 'div',
+                            cn : [
+                                {tag: 'span', cls: ['fa-solid', 'fa-briefcase', 'profile-hireable-badge-icon'], 'aria-hidden': 'true'},
+                                {tag: 'span', cls: ['profile-hireable-badge-text'], text: 'Open to Work'}
+                            ]
+                        }
+                    }, {
                         ntype : 'container',
                         cls   : ['profile-cta-actions'],
                         layout: {ntype: 'vbox', align: 'stretch'},
                         items : [{
+                            ntype    : 'component',
+                            cls      : ['profile-sponsor-cta'],
+                            hidden   : true,
+                            reference: 'profile-sponsor-cta',
+                            vdom     : {
+                                tag   : 'a',
+                                rel   : 'noopener noreferrer',
+                                target: '_blank',
+                                cn    : [
+                                    {tag: 'span', cls: ['fa-regular', 'fa-heart', 'profile-sponsor-cta-icon'], 'aria-hidden': 'true'},
+                                    {tag: 'span', cls: ['profile-sponsor-cta-text'], text: 'Sponsor on GitHub'}
+                                ]
+                            }
+                        }, {
                             module   : Button,
                             ariaLabel: 'Bookmark developer to watchlist',
                             cls      : ['profile-watchlist-button'],
@@ -670,15 +696,17 @@ class ProfileContainer extends Container {
      * @param {Object|null} record
      */
     updateRecord(record) {
-        let me      = this,
-            content = me.profileContent || me.getReference('profile-content'),
-            wrapper = content?.getReference('details-wrapper'),
-            holder  = content?.getReference('placeholder'),
-            header  = content?.getReference('profile-header'),
-            bio     = content?.getReference('profile-bio'),
-            loc     = content?.getReference('profile-location'),
-            comp    = content?.getReference('profile-company'),
-            orgs    = content?.getReference('profile-orgs'),
+        let me            = this,
+            content       = me.profileContent || me.getReference('profile-content'),
+            wrapper       = content?.getReference('details-wrapper'),
+            holder        = content?.getReference('placeholder'),
+            header        = content?.getReference('profile-header'),
+            hireableBadge = content?.getReference('profile-hireable-badge'),
+            sponsorCta    = content?.getReference('profile-sponsor-cta'),
+            bio           = content?.getReference('profile-bio'),
+            loc           = content?.getReference('profile-location'),
+            comp          = content?.getReference('profile-company'),
+            orgs          = content?.getReference('profile-orgs'),
             vdom, avatar, name, login;
 
         me.currentRecord = record || null;
@@ -690,6 +718,17 @@ class ProfileContainer extends Container {
         }
 
         if (!record) {
+            if (hireableBadge) {
+                hireableBadge.hidden = true
+            }
+
+            if (sponsorCta) {
+                delete sponsorCta.vdom.href;
+                delete sponsorCta.vdom['aria-label'];
+                sponsorCta.hidden = true;
+                sponsorCta.update()
+            }
+
             wrapper.hidden = true;
             holder.hidden  = false;
             return
@@ -714,6 +753,24 @@ class ProfileContainer extends Container {
         }
 
         header.update();
+
+        if (hireableBadge) {
+            hireableBadge.hidden = !Boolean(record.isHireable)
+        }
+
+        if (sponsorCta) {
+            if (record.login && record.hasSponsors != null) {
+                sponsorCta.vdom.href          = `https://github.com/sponsors/${encodeURIComponent(record.login)}`;
+                sponsorCta.vdom['aria-label'] = `Sponsor @${record.login} on GitHub`;
+                sponsorCta.hidden             = false;
+                sponsorCta.update()
+            } else {
+                delete sponsorCta.vdom.href;
+                delete sponsorCta.vdom['aria-label'];
+                sponsorCta.hidden = true;
+                sponsorCta.update()
+            }
+        }
 
         bio.text  = record.bio || 'No bio available.';
         loc.text  = record.location ? `📍 ${record.location}` : '';

@@ -17,6 +17,7 @@ class Contributors extends Store {
         className: 'DevIndex.store.Contributors',
         /**
          * @member {Neo.data.Model} model=ContributorModel
+         * @reactive
          */
         model: ContributorModel,
         /**
@@ -33,11 +34,13 @@ class Contributors extends Store {
         autoInitRecords: false,
         /**
          * @member {Object[]} filters
+         * @reactive
          */
         filters: [
             {property: 'bio',          operator: 'like', value: null},
             {property: 'commitRatio',  operator: '<=',   value: null},
             {property: 'countryCode',  operator: '===',  value: null},
+            {disabled: true, fields: [], property: 'hasSponsors',  value: null, filterBy: data => Contributors.filterBySponsorable(data)},
             {property: 'isHireable',   operator: '===',  value: null},
             {property: 'login',        operator: 'like', value: null},
             {property: 'name',         operator: 'like', value: null},
@@ -46,6 +49,7 @@ class Contributors extends Store {
         ],
         /**
          * @member {Object} pipeline
+         * @reactive
          */
         pipeline: {
             connection: {
@@ -59,6 +63,7 @@ class Contributors extends Store {
         },
         /**
          * @member {Object[]} sorters
+         * @reactive
          */
         sorters: [
             {property: 'totalContributions', direction: 'DESC'}
@@ -292,6 +297,25 @@ class Contributors extends Store {
         }
 
         return true
+    }
+
+    /**
+     * @summary Matches a raw contributor object or hydrated Record with GitHub Sponsors enabled (`hasSponsors != null`,
+     * including maintainers with `0` current sponsors).
+     * @param {Object}       data       Filter callback payload.
+     * @param {Object}       data.item  Raw contributor POJO or hydrated `Contributor` record.
+     * @param {Boolean|null} data.value Truthy to keep only sponsorable maintainers; falsy to pass all rows.
+     * @returns {Boolean} True when the item should be excluded.
+     * @static
+     */
+    static filterBySponsorable({item, value}) {
+        if (!value) {
+            return false
+        }
+
+        let sponsors = item?.isRecord ? item.hasSponsors : (item?.s ?? item?.hasSponsors);
+
+        return sponsors == null
     }
 
     /**

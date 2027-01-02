@@ -30,6 +30,7 @@ class ControlsContainer extends Container {
         cls: ['devindex-controls-container'],
         /**
          * @member {Object[]} items
+         * @reactive
          */
         items: [{
             module        : TabContainer,
@@ -147,6 +148,43 @@ class ControlsContainer extends Container {
                     style         : {marginTop: '.3em'},
                     valueLabel    : 'Total Commits',
                     width         : 200
+                }, {
+                    ntype: 'label',
+                    cls  : ['devindex-spotlight-label'],
+                    text : 'Spotlight Quick-Filters'
+                }, {
+                    module: Container,
+                    cls   : ['devindex-spotlight-filters'],
+                    layout: {ntype: 'hbox', wrap: 'wrap'},
+                    width : 200,
+                    items : [{
+                        module         : Button,
+                        cls            : ['devindex-spotlight-pill', 'devindex-spotlight-sponsorable'],
+                        handler        : 'onSpotlightToggle',
+                        iconCls        : 'fa-regular fa-heart',
+                        pressed        : false,
+                        reference      : 'spotlight-sponsorable',
+                        spotlightFilter: 'hasSponsors',
+                        text           : 'Sponsorable Maintainers'
+                    }, {
+                        module         : Button,
+                        cls            : ['devindex-spotlight-pill', 'devindex-spotlight-hireable'],
+                        handler        : 'onSpotlightToggle',
+                        iconCls        : 'fa-solid fa-briefcase',
+                        pressed        : false,
+                        reference      : 'spotlight-hireable',
+                        spotlightFilter: 'isHireable',
+                        text           : 'Hireable Contributors'
+                    }, {
+                        module         : Button,
+                        cls            : ['devindex-spotlight-pill', 'devindex-spotlight-organic'],
+                        handler        : 'onSpotlightToggle',
+                        iconCls        : 'fa-solid fa-seedling',
+                        pressed        : false,
+                        reference      : 'spotlight-organic',
+                        spotlightFilter: 'commitRatio',
+                        text           : 'High-Consistency Organic'
+                    }]
                 }, {
                     ntype: 'label',
                     style: {marginTop: '1em'},

@@ -45,6 +45,12 @@ class MainContainerController extends Controller {
      */
     boundContributorsStore = null
     /**
+     * Retained reference to the contributors store bound in {@link #onComponentConstructed} for clean listener teardown.
+     * @member {Neo.data.Store|null} contributorsStore=null
+     * @protected
+     */
+    contributorsStore = null
+    /**
      * @member {Object|null} fieldFilterSequences=null
      * @protected
      */
@@ -73,6 +79,13 @@ class MainContainerController extends Controller {
      * @protected
      */
     syncingCountryField = false
+    /**
+     * Guards programmatic checkbox updates during {@link #syncFilterControls} so projecting store filter state never
+     * re-enters {@link #onHireableChange} or {@link #onHideAutomationChange}.
+     * @member {Boolean} syncingFilterControls=false
+     * @protected
+     */
+    syncingFilterControls = false
 
     /**
      * @summary Atomically applies a saved preset while invalidating any earlier pending async filter writes or URL reads.
@@ -198,6 +211,8 @@ class MainContainerController extends Controller {
      */
     destroy(...args) {
         let me = this;
+        me.contributorsStore?.un?.('filter', me.syncFilterControls, me);
+        me.contributorsStore = null;
         me.bindContributorsStore?.(null);
         me.getSavedViewsStore?.()?.un?.({
             hydrated       : me.onSavedViewsHydrated,
@@ -278,6 +293,11 @@ class MainContainerController extends Controller {
             savedViews = me.getSavedViewsStore?.();
         grid?.view?.on('select', me.onGridSelect, me);
         me.bindContributorsStore?.(store);
+        if (store && me.syncFilterControls) {
+            me.contributorsStore = store;
+            store.on('filter', me.syncFilterControls, me)
+        }
+        me.syncFilterControls?.();
         me.getReference('controls-tab-container')?.on('activeIndexChange', me.onControlsTabChange, me);
         if (savedViews) {
             savedViews.on({
@@ -397,7 +417,7 @@ class MainContainerController extends Controller {
      * @returns {Promise<void>}
      */
     async onHideAutomationChange(data) {
-        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'commitRatio', value: data.value ? 90 : null})
+        !this.syncingControls && !this.syncingFilterControls && await MainContainerController.applyFilterChange({controller: this, property: 'commitRatio', value: data.value ? 90 : null})
     }
 
     /**
@@ -406,7 +426,7 @@ class MainContainerController extends Controller {
      * @returns {Promise<void>}
      */
     async onHireableChange(data) {
-        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'isHireable', value: data.value ? true : null})
+        !this.syncingControls && !this.syncingFilterControls && await MainContainerController.applyFilterChange({controller: this, property: 'isHireable', value: data.value ? true : null})
     }
 
     /**
@@ -486,6 +506,54 @@ class MainContainerController extends Controller {
     onSlowHeaderVisualsChange(data) {
         this.setState('slowHeaderVisuals', data.value);
         Neo.main.addon.LocalStorage.updateLocalStorageItem({key: 'devindexSlowHeaderVisuals', value: String(data.value), windowId: this.windowId})
+    }
+
+    /**
+     * @summary Toggles one of the Spotlight quick-filters (`hasSponsors`, `isHireable`, or `commitRatio`) on the
+     * Contributors store while preserving the first-filtering load mask UX.
+     * @param {Object} data Button click payload whose `component.spotlightFilter` identifies the target filter.
+     */
+    async onSpotlightToggle(data) {
+        let me         = this,
+            filterName = data?.component?.spotlightFilter,
+            grid       = me.getReference('grid'),
+            store      = grid?.store,
+            filter     = filterName ? store?.getFilter(filterName) : null;
+
+        if (!filter) {
+            return
+        }
+
+        if (me.firstFiltering) {
+            me.firstFiltering = false;
+            grid.isLoading    = 'Is Loading';
+            await me.timeout(5)
+        }
+
+        if (me.isDestroyed) {
+            return
+        }
+
+        if (filterName === 'hasSponsors') {
+            let nextActive = !(!filter.disabled && filter.value === true);
+
+            filter.isUpdating = true;
+
+            try {
+                filter.set({
+                    disabled: !nextActive,
+                    value   : nextActive ? true : null
+                })
+            } finally {
+                filter.isUpdating = false
+            }
+        } else if (filterName === 'isHireable') {
+            filter.value = filter.value === true ? null : true
+        } else if (filterName === 'commitRatio') {
+            filter.value = filter.value != null ? null : 90
+        }
+
+        grid.isLoading = false
     }
 
     /**
@@ -617,6 +685,52 @@ class MainContainerController extends Controller {
                 : (countryCode ? String(countryCode).trim().toUpperCase() : null);
         me.syncingCountryField = true;
         try { countryField.value = nextValue } finally { me.syncingCountryField = false }
+    }
+
+    /**
+     * @summary Projects live `hasSponsors`, `isHireable`, and `commitRatio` filter states from `Contributors`
+     * onto both the Spotlight quick-filter pills and the legacy filter checkboxes without re-entering handlers.
+     */
+    syncFilterControls() {
+        let me                 = this,
+            store              = me.contributorsStore || me.getReference('grid')?.store,
+            hasSponsorsFilter  = store?.getFilter('hasSponsors'),
+            isHireableFilter   = store?.getFilter('isHireable'),
+            commitRatioFilter  = store?.getFilter('commitRatio'),
+            sponsorableActive  = Boolean(hasSponsorsFilter && !hasSponsorsFilter.disabled && hasSponsorsFilter.value === true),
+            hireableActive     = Boolean(isHireableFilter  && !isHireableFilter.disabled  && isHireableFilter.value  === true),
+            organicActive      = Boolean(commitRatioFilter && !commitRatioFilter.disabled && commitRatioFilter.value != null),
+            sponsorablePill    = me.getReference('spotlight-sponsorable'),
+            hireablePill       = me.getReference('spotlight-hireable'),
+            organicPill        = me.getReference('spotlight-organic'),
+            hireableCheckbox   = me.getReference('hireable-checkbox'),
+            automationCheckbox = me.getReference('hide-automation-checkbox');
+
+        if (sponsorablePill) {
+            sponsorablePill.pressed = sponsorableActive
+        }
+
+        if (hireablePill) {
+            hireablePill.pressed = hireableActive
+        }
+
+        if (organicPill) {
+            organicPill.pressed = organicActive
+        }
+
+        me.syncingFilterControls = true;
+
+        try {
+            if (hireableCheckbox && hireableCheckbox.checked !== hireableActive) {
+                hireableCheckbox.checked = hireableActive
+            }
+
+            if (automationCheckbox && automationCheckbox.checked !== organicActive) {
+                automationCheckbox.checked = organicActive
+            }
+        } finally {
+            me.syncingFilterControls = false
+        }
     }
 
     /**

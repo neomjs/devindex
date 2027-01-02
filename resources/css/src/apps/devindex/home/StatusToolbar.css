@@ -12,15 +12,8 @@
         }
     }
 
-    .devindex-data-update-notice {
-        background-color: transparent !important;
-
-        &:empty {
-            height  : 0;
-            overflow: hidden;
-            position: absolute;
-            width   : 0;
-        }
+    .devindex-offline-data-label:empty {
+        display: none;
     }
 
     .devindex-stats-container {

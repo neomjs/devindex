@@ -4,6 +4,7 @@ import http                     from 'http';
 import os                       from 'os';
 import path                     from 'path';
 import {fileURLToPath}          from 'url';
+import zlib                     from 'zlib';
 import {assembleSite}           from '../../../../buildScripts/assemblePagesSite.mjs';
 
 /**
@@ -808,62 +809,68 @@ test.describe('assembled offline bookmark after a browser restart', () => {
         }
     });
 
-    test('offline relaunch after one visit loads the full dataset directly from the worker data cache', async () => {
+    /**
+     * @summary Serves an assembled site under `/devindex/` with `Cache-Control: no-store`, routing `users.jsonl` to
+     * `handleUsers` and tracking open responses so hanging-request tests close cleanly.
+     */
+    function serveDataSite(out, handleUsers) {
+        const openSockets = new Set();
+        const server      = http.createServer((req, res) => {
+            const
+                url      = new URL(req.url, 'http://127.0.0.1'),
+                mount    = '/devindex/',
+                relative = url.pathname.startsWith(mount) ? url.pathname.slice(mount.length) : null;
+
+            if (relative === null) {
+                res.writeHead(404, {'Cache-Control': 'no-store'});
+                res.end();
+                return
+            }
+
+            if (relative === 'apps/devindex/resources/data/users.jsonl') {
+                handleUsers(req, res);
+                return
+            }
+
+            let target = path.join(out, relative || 'index.html');
+
+            if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+                target = path.join(target, 'index.html')
+            }
+
+            if (!fs.existsSync(target)) {
+                res.writeHead(404, {'Cache-Control': 'no-store'});
+                res.end();
+                return
+            }
+
+            res.writeHead(200, {
+                'Cache-Control': 'no-store',
+                'Content-Type' : MIME[path.extname(target)] || 'application/octet-stream'
+            });
+            fs.createReadStream(target).pipe(res)
+        });
+
+        server.on('connection', socket => {
+            openSockets.add(socket);
+            socket.on('close', () => openSockets.delete(socket))
+        });
+
+        server.closeAll = () => {
+            for (const socket of openSockets) {
+                socket.destroy()
+            }
+
+            return server.listening ? new Promise(resolve => server.close(resolve)) : Promise.resolve()
+        };
+
+        return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)))
+    }
+
+    test('changed list online shows the new rows with no old row', async () => {
         const
-            out     = tempDir('devindex-offline-data-site-'),
-            profile = tempDir('devindex-offline-data-profile-'),
-            server  = await serveSite(out, '/devindex/'),
-            port    = server.address().port,
-            origin  = `http://127.0.0.1:${port}`,
-            errors  = [];
-
-        let context = await launchProfile(profile);
-
-        try {
-            assemble(out);
-
-            let page = context.pages()[0] || await context.newPage();
-
-            trackErrors(page, errors);
-
-            await openBookmark(page, `${origin}/devindex/`);
-            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
-            await waitForShellInstalled(page);
-            await waitForDataCached(page);
-            await expectWarmShell(page, {buildId, errors, mount: '/devindex/', origin, requests: server.requests});
-
-            const requestsAtStop = server.requests.length;
-
-            await context.close();
-            context = null;
-            await new Promise(resolve => server.close(resolve));
-
-            // Relaunch completely offline with zero Playwright data stubs: full dataset comes from dataCacheName
-            context = await launchProfile(profile);
-            page    = context.pages()[0] || await context.newPage();
-            trackErrors(page, errors);
-
-            await openBookmark(page, `${origin}/devindex/`);
-            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
-
-            const rowsText = await page.locator('.neo-grid-row').allInnerTexts();
-
-            expect(rowsText.join('\n')).toContain('alice');
-            expect(rowsText.join('\n')).toContain('bob');
-            expect(server.requests.length).toBe(requestsAtStop);
-            expect(errors).toEqual([])
-        } finally {
-            context && await context.close().catch(() => {});
-            server.listening && await new Promise(resolve => server.close(resolve));
-            fs.rmSync(out,     {recursive: true, force: true});
-            fs.rmSync(profile, {recursive: true, force: true})
-        }
-    });
-
-    test('next-day dataset change serves cached v1 immediately, shows reload notice, and loads v2 on click', async () => {
-        const
-            out     = tempDir('devindex-swr-site-'),
-            profile = tempDir('devindex-swr-profile-'),
+            out     = tempDir('devindex-changed-site-'),
+            profile = tempDir('devindex-changed-profile-'),
             usersV2 = [
                 {l: 'carol', n: 'Carol', tc: 300, cy: [30], y: [300], py: [], fy: 2026},
                 {l: 'dave',  n: 'Dave',  tc: 200, cy: [20], y: [200], py: [], fy: 2026},
@@ -872,72 +879,22 @@ test.describe('assembled offline bookmark after a browser restart', () => {
             dataV2  = usersV2.map(user => JSON.stringify(user)).join('\n') + '\n',
             errors  = [];
 
-        let activeData = {body: DATA, delayMs: 0, etag: '"v1"'},
-            v2Fetches  = 0;
+        let active = {body: DATA, etag: '"v1"', lastModified: 'Fri, 01 Jan 2027 06:00:00 GMT'};
 
         assemble(out);
 
-        const server = http.createServer((req, res) => {
-            const
-                url      = new URL(req.url, 'http://127.0.0.1'),
-                mount    = '/devindex/',
-                relative = url.pathname.startsWith(mount) ? url.pathname.slice(mount.length) : null;
-
-            if (relative === null) {
-                res.writeHead(404, {'Cache-Control': 'no-store'});
-                res.end();
-                return
-            }
-
-            if (relative === 'apps/devindex/resources/data/users.jsonl') {
-                if (activeData.etag === '"v2"') {
-                    v2Fetches++
-                }
-
-                if (req.headers['if-none-match'] === activeData.etag) {
-                    res.writeHead(304, {'Cache-Control': 'no-store', ETag: activeData.etag});
-                    res.end();
-                    return
-                }
-
-                const send = () => {
-                    res.writeHead(200, {
-                        'Cache-Control' : 'no-store',
-                        'Content-Length': String(Buffer.byteLength(activeData.body)),
-                        'Content-Type'  : 'application/json',
-                        ETag            : activeData.etag
-                    });
-                    res.end(activeData.body)
-                };
-
-                activeData.delayMs > 0 ? setTimeout(send, activeData.delayMs) : send();
-                return
-            }
-
-            let target = path.join(out, relative || 'index.html');
-
-            if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
-                target = path.join(target, 'index.html')
-            }
-
-            if (!fs.existsSync(target)) {
-                res.writeHead(404, {'Cache-Control': 'no-store'});
-                res.end();
-                return
-            }
-
-            res.writeHead(200, {
-                'Cache-Control': 'no-store',
-                'Content-Type' : MIME[path.extname(target)] || 'application/octet-stream'
-            });
-            fs.createReadStream(target).pipe(res)
-        });
-
-        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-
         const
-            port   = server.address().port,
-            origin = `http://127.0.0.1:${port}`;
+            server = await serveDataSite(out, (_req, res) => {
+                res.writeHead(200, {
+                    'Cache-Control' : 'no-store',
+                    'Content-Length': String(Buffer.byteLength(active.body)),
+                    'Content-Type'  : 'application/json',
+                    ETag            : active.etag,
+                    'Last-Modified' : active.lastModified
+                });
+                res.end(active.body)
+            }),
+            origin = `http://127.0.0.1:${server.address().port}`;
 
         let context = await launchProfile(profile);
 
@@ -946,71 +903,143 @@ test.describe('assembled offline bookmark after a browser restart', () => {
 
             trackErrors(page, errors);
 
-            // Day 1: warm shell + v1 dataset
+            // Visit 1: warm shell + v1 dataset
             await openBookmark(page, `${origin}/devindex/`);
             await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
             await waitForShellInstalled(page);
             await waitForDataCached(page);
-            await expect(page.locator('.devindex-data-update-button')).toBeHidden();
+            await expect(page.locator('.devindex-offline-data-label')).toBeHidden();
 
             await context.close();
             context = null;
 
-            // Day 2: dataset swapped to v2 behind a deliberate 1200ms transfer delay
-            activeData = {body: dataV2, delayMs: 1200, etag: '"v2"'};
-
+            // Visit 2: dataset changed to v2 online — streams v2 immediately with zero old rows
+            active  = {body: dataV2, etag: '"v2"', lastModified: 'Sat, 02 Jan 2027 06:00:00 GMT'};
             context = await launchProfile(profile);
-            await context.addInitScript(() => {
-                window.__devindexDataUpdates = [];
-                window.addEventListener('devindex-data-updated', event => {
-                    window.__devindexDataUpdates.push(event.detail)
-                })
-            });
-
-            page = context.pages()[0] || await context.newPage();
+            page    = context.pages()[0] || await context.newPage();
             trackErrors(page, errors);
 
             await openBookmark(page, `${origin}/devindex/`);
-
-            // Cached v1 stands immediately while v2 is still downloading in the background
-            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 15000});
-            expect((await page.locator('.neo-grid-row').allInnerTexts()).join('\n')).toContain('alice');
-
-            // Once background revalidation completes, the reload notice appears and the custom event fired
-            const reloadBtn = page.locator('.devindex-data-update-button');
-
-            await expect(reloadBtn).toBeVisible({timeout: 15000});
-            await expect(reloadBtn).toContainText('Newer index ready');
-            expect(v2Fetches).toBeGreaterThan(0);
-            expect(await page.evaluate(() => window.__devindexDataUpdates.length)).toBeGreaterThan(0);
-
-            // Clicking the notice reloads cleanly into v2 with the notice cleared
-            await Promise.all([
-                page.waitForNavigation({waitUntil: 'load', timeout: 30000}),
-                reloadBtn.click()
-            ]);
-
             await expect(page.locator('.neo-grid-row')).toHaveCount(3, {timeout: 30000});
 
-            const v2Text = (await page.locator('.neo-grid-row').allInnerTexts()).join('\n');
+            const rowsText = (await page.locator('.neo-grid-row').allInnerTexts()).join('\n');
 
-            expect(v2Text).toContain('carol');
-            expect(v2Text).toContain('dave');
-            expect(v2Text).toContain('eve');
-            await expect(page.locator('.devindex-data-update-button')).toBeHidden();
+            expect(rowsText).toContain('carol');
+            expect(rowsText).toContain('dave');
+            expect(rowsText).toContain('eve');
+            expect(rowsText).not.toContain('alice');
+            expect(rowsText).not.toContain('bob');
+            await expect(page.locator('.devindex-offline-data-label')).toBeHidden();
+
+            // Background clone updates data cache to v2
+            await expect.poll(async () => page.evaluate(async () => {
+                for (const name of await caches.keys()) {
+                    if (name.startsWith('devindex-data-')) {
+                        const cache = await caches.open(name),
+                              keys  = await cache.keys(),
+                              match = keys[0] ? await cache.match(keys[0]) : null;
+
+                        return match?.headers.get('etag')
+                    }
+                }
+
+                return null
+            }), {timeout: 15000}).toBe('"v2"');
+
             expect(errors).toEqual([])
         } finally {
             context && await context.close().catch(() => {});
-            server.listening && await new Promise(resolve => server.close(resolve));
+            await server.closeAll();
             fs.rmSync(out,     {recursive: true, force: true});
             fs.rmSync(profile, {recursive: true, force: true})
         }
     });
 
-    test('truncated or aborted v2 download preserves cached v1 intact and stays silent', async () => {
+    test('offline after more than ten minutes shows 50,000 rows and the list date', async () => {
         const
-            out     = tempDir('devindex-broken-site-'),
-            profile = tempDir('devindex-broken-profile-'),
+            out       = tempDir('devindex-offline-50k-site-'),
+            profile   = tempDir('devindex-offline-50k-profile-'),
+            rowCount  = 50000,
+            lines     = new Array(rowCount),
+            errors    = [];
+
+        for (let i = 0; i < rowCount; i++) {
+            const rank = i + 1;
+
+            lines[i] = `{"l":"user${rank}","n":"User ${rank}","tc":${rowCount - i},"cy":[10],"y":[${rowCount - i}],"py":[],"fy":2026}`
+        }
+
+        const gzipped50k = zlib.gzipSync(lines.join('\n') + '\n');
+
+        let dataRequests = 0;
+
+        assemble(out);
+
+        // `Cache-Control: max-age=600` with `Age: 601` mirrors a response older than ten minutes so the browser's
+        // HTTP cache cannot answer offline and the ServiceWorker data cache must serve all 50,000 rows.
+        const
+            server = await serveDataSite(out, (_req, res) => {
+                dataRequests++;
+                res.writeHead(200, {
+                    Age               : '601',
+                    'Cache-Control'   : 'max-age=600',
+                    'Content-Encoding': 'gzip',
+                    'Content-Length'  : String(gzipped50k.length),
+                    'Content-Type'    : 'application/json',
+                    ETag              : '"50k-v1"',
+                    'Last-Modified'   : 'Fri, 01 Jan 2027 06:00:00 GMT'
+                });
+                res.end(gzipped50k)
+            }),
+            origin = `http://127.0.0.1:${server.address().port}`;
+
+        let context = await launchProfile(profile);
+
+        try {
+            let page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await waitForShellInstalled(page);
+            await expect(page.locator('.devindex-status-toolbar')).toContainText(/Visible Rows:\s*50[,. ]000/, {timeout: 60000});
+            await waitForDataCached(page);
+            await expect(page.locator('.devindex-offline-data-label')).toBeHidden();
+
+            const requestsAtStop = dataRequests;
+
+            await context.close();
+            context = null;
+            await server.closeAll();
+
+            // Relaunch completely offline past HTTP cache expiry: full 50,000 rows + list date from SW data cache
+            context = await launchProfile(profile);
+            page    = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.devindex-status-toolbar')).toContainText(/Visible Rows:\s*50[,. ]000/, {timeout: 60000});
+            await expect(page.locator('.devindex-offline-data-label')).toBeVisible({timeout: 15000});
+            await expect(page.locator('.devindex-offline-data-label')).toHaveText('Offline, list of 1 January');
+
+            await expect.poll(
+                async () => (await page.locator('.neo-grid-row').allInnerTexts()).join('\n'),
+                {timeout: 15000}
+            ).toContain('user1');
+            expect(dataRequests).toBe(requestsAtStop);
+            expect(errors).toEqual([])
+        } finally {
+            context && await context.close().catch(() => {});
+            await server.closeAll();
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
+        }
+    });
+
+    test('a download cut in the middle leaves the stored list whole', async () => {
+        const
+            out     = tempDir('devindex-cut-site-'),
+            profile = tempDir('devindex-cut-profile-'),
             errors  = [];
 
         let mode          = 'v1',
@@ -1018,25 +1047,15 @@ test.describe('assembled offline bookmark after a browser restart', () => {
 
         assemble(out);
 
-        const server = http.createServer((req, res) => {
-            const
-                url      = new URL(req.url, 'http://127.0.0.1'),
-                mount    = '/devindex/',
-                relative = url.pathname.startsWith(mount) ? url.pathname.slice(mount.length) : null;
-
-            if (relative === null) {
-                res.writeHead(404, {'Cache-Control': 'no-store'});
-                res.end();
-                return
-            }
-
-            if (relative === 'apps/devindex/resources/data/users.jsonl') {
+        const
+            server = await serveDataSite(out, (_req, res) => {
                 if (mode === 'v1') {
                     res.writeHead(200, {
                         'Cache-Control' : 'no-store',
                         'Content-Length': String(Buffer.byteLength(DATA)),
                         'Content-Type'  : 'application/json',
-                        ETag            : '"v1"'
+                        ETag            : '"v1"',
+                        'Last-Modified' : 'Fri, 01 Jan 2027 06:00:00 GMT'
                     });
                     res.end(DATA);
                     return
@@ -1044,54 +1063,28 @@ test.describe('assembled offline bookmark after a browser restart', () => {
 
                 brokenAttempt++;
 
-                if (mode === 'truncated-json') {
-                    const broken = '{"l":"carol","tc":999}\n{"l":"trunc';
-
+                if (mode === 'cut-chunked') {
                     res.writeHead(200, {
                         'Cache-Control': 'no-store',
                         'Content-Type' : 'application/json',
-                        ETag           : '"v2-broken"'
+                        ETag           : '"v2-cut-chunked"'
                     });
-                    res.end(broken);
+                    res.write('{"l":"dave","tc":888}\n');
+                    setTimeout(() => res.socket?.destroy(), 20);
                     return
                 }
 
-                // Aborted fixed-length stream: declares 500 bytes, writes 25 bytes, destroys socket
+                // Fixed Content-Length stream destroyed mid-body
                 res.writeHead(200, {
                     'Cache-Control' : 'no-store',
                     'Content-Length': '500',
                     'Content-Type'  : 'application/json',
-                    ETag            : '"v2-abort"'
+                    ETag            : '"v2-cut-length"'
                 });
                 res.write('{"l":"carol","tc":999}\n');
-                setTimeout(() => res.destroy(), 20);
-                return
-            }
-
-            let target = path.join(out, relative || 'index.html');
-
-            if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
-                target = path.join(target, 'index.html')
-            }
-
-            if (!fs.existsSync(target)) {
-                res.writeHead(404, {'Cache-Control': 'no-store'});
-                res.end();
-                return
-            }
-
-            res.writeHead(200, {
-                'Cache-Control': 'no-store',
-                'Content-Type' : MIME[path.extname(target)] || 'application/octet-stream'
-            });
-            fs.createReadStream(target).pipe(res)
-        });
-
-        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-
-        const
-            port   = server.address().port,
-            origin = `http://127.0.0.1:${port}`;
+                setTimeout(() => res.destroy(), 20)
+            }),
+            origin = `http://127.0.0.1:${server.address().port}`;
 
         let context = await launchProfile(profile);
 
@@ -1106,22 +1099,20 @@ test.describe('assembled offline bookmark after a browser restart', () => {
             await waitForShellInstalled(page);
             await waitForDataCached(page);
 
-            // Revisit against mid-line truncated 200 and then against aborted stream
-            for (const nextMode of ['truncated-json', 'aborted-stream']) {
+            // Revisit against both fixed-length and chunked mid-stream cuts
+            for (const nextMode of ['cut-length', 'cut-chunked']) {
                 const before = brokenAttempt;
 
                 mode = nextMode;
-                await page.goto(`${origin}/devindex/`, {waitUntil: 'load', timeout: 30000});
-                await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+                await openBookmark(page, `${origin}/devindex/`);
                 await expect.poll(() => brokenAttempt, {timeout: 15000}).toBeGreaterThan(before);
-                await page.waitForTimeout(400);
-                await expect(page.locator('.devindex-data-update-button')).toBeHidden()
+                await page.waitForTimeout(400)
             }
 
-            // Go completely offline: v1 must survive intact and still render both complete rows
+            // Go completely offline: v1 must survive intact and render both complete rows with its date
             await context.close();
             context = null;
-            await new Promise(resolve => server.close(resolve));
+            await server.closeAll();
 
             context = await launchProfile(profile);
             page    = context.pages()[0] || await context.newPage();
@@ -1129,16 +1120,189 @@ test.describe('assembled offline bookmark after a browser restart', () => {
 
             await openBookmark(page, `${origin}/devindex/`);
             await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await expect(page.locator('.devindex-offline-data-label')).toHaveText('Offline, list of 1 January');
 
             const rowsText = (await page.locator('.neo-grid-row').allInnerTexts()).join('\n');
 
             expect(rowsText).toContain('alice');
             expect(rowsText).toContain('bob');
             expect(rowsText).not.toContain('carol');
-            expect(errors.filter(message => !message.includes('ERR_CONTENT_LENGTH_MISMATCH'))).toEqual([])
+            expect(rowsText).not.toContain('dave');
+            expect(errors.filter(message =>
+                !message.includes('ERR_CONTENT_LENGTH_MISMATCH') &&
+                !message.includes('ERR_INCOMPLETE_CHUNKED_ENCODING') &&
+                !message.includes('Failed to fetch') &&
+                !message.includes('network error')
+            )).toEqual([])
         } finally {
             context && await context.close().catch(() => {});
-            server.listening && await new Promise(resolve => server.close(resolve));
+            await server.closeAll();
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
+        }
+    });
+
+    test('a full storage still shows the new list online and preserves the previous cached list', async () => {
+        const
+            out     = tempDir('devindex-quota-site-'),
+            profile = tempDir('devindex-quota-profile-'),
+            usersV2 = [
+                {l: 'carol', n: 'Carol', b: 'x'.repeat(2048), tc: 300, cy: [30], y: [300], py: [], fy: 2026},
+                {l: 'dave',  n: 'Dave',  b: 'y'.repeat(2048), tc: 200, cy: [20], y: [200], py: [], fy: 2026},
+                {l: 'eve',   n: 'Eve',   b: 'z'.repeat(2048), tc: 100, cy: [10], y: [100], py: [], fy: 2026}
+            ],
+            dataV2  = usersV2.map(user => JSON.stringify(user)).join('\n') + '\n',
+            errors  = [];
+
+        let active = {body: DATA, etag: '"v1"', lastModified: 'Fri, 01 Jan 2027 06:00:00 GMT'};
+
+        assemble(out);
+
+        const
+            server = await serveDataSite(out, (_req, res) => {
+                res.writeHead(200, {
+                    'Cache-Control' : 'no-store',
+                    'Content-Length': String(Buffer.byteLength(active.body)),
+                    'Content-Type'  : 'application/json',
+                    ETag            : active.etag,
+                    'Last-Modified' : active.lastModified
+                });
+                res.end(active.body)
+            }),
+            origin = `http://127.0.0.1:${server.address().port}`;
+
+        let context = await launchProfile(profile);
+
+        try {
+            const page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
+
+            // Warm shell + v1 dataset
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await waitForShellInstalled(page);
+            await waitForDataCached(page);
+
+            // Enforce 1 KB storage quota so cache.put() rejects with QuotaExceededError on v2
+            const cdp = await context.newCDPSession(page);
+
+            await cdp.send('Storage.overrideQuotaForOrigin', {origin, quotaSize: 1024});
+
+            try {
+                active = {body: dataV2, etag: '"v2"', lastModified: 'Sat, 02 Jan 2027 06:00:00 GMT'};
+                await openBookmark(page, `${origin}/devindex/`);
+                await expect(page.locator('.neo-grid-row')).toHaveCount(3, {timeout: 30000});
+
+                const rowsText = (await page.locator('.neo-grid-row').allInnerTexts()).join('\n');
+
+                expect(rowsText).toContain('carol');
+                expect(rowsText).toContain('dave');
+                expect(rowsText).toContain('eve');
+                expect(rowsText).not.toContain('alice');
+                await expect(page.locator('.devindex-offline-data-label')).toBeHidden();
+
+                // Give background cache.put() time to settle and verify v1 stayed untouched in data cache
+                await page.waitForTimeout(400);
+
+                const storedEtag = await page.evaluate(async () => {
+                    for (const name of await caches.keys()) {
+                        if (name.startsWith('devindex-data-')) {
+                            const cache = await caches.open(name),
+                                  keys  = await cache.keys(),
+                                  match = keys[0] ? await cache.match(keys[0]) : null;
+
+                            return match?.headers.get('etag')
+                        }
+                    }
+
+                    return null
+                });
+
+                expect(storedEtag).toBe('"v1"');
+                expect(errors).toEqual([])
+            } finally {
+                await cdp.send('Storage.overrideQuotaForOrigin', {origin}).catch(() => {})
+            }
+        } finally {
+            context && await context.close().catch(() => {});
+            await server.closeAll();
+            fs.rmSync(out,     {recursive: true, force: true});
+            fs.rmSync(profile, {recursive: true, force: true})
+        }
+    });
+
+    test('a hanging request falls back to the stored list with its date after the header timeout', async () => {
+        const
+            out     = tempDir('devindex-hang-site-'),
+            profile = tempDir('devindex-hang-profile-'),
+            errors  = [];
+
+        let hangMode     = false,
+            hangRequests = 0;
+
+        assemble(out);
+
+        const
+            server = await serveDataSite(out, (_req, res) => {
+                if (hangMode) {
+                    hangRequests++;
+                    return
+                }
+
+                res.writeHead(200, {
+                    'Cache-Control' : 'no-store',
+                    'Content-Length': String(Buffer.byteLength(DATA)),
+                    'Content-Type'  : 'application/json',
+                    ETag            : '"v1"',
+                    'Last-Modified' : 'Fri, 01 Jan 2027 06:00:00 GMT'
+                });
+                res.end(DATA)
+            }),
+            origin = `http://127.0.0.1:${server.address().port}`;
+
+        let context = await launchProfile(profile);
+
+        try {
+            let page = context.pages()[0] || await context.newPage();
+
+            trackErrors(page, errors);
+
+            // Warm shell + v1 dataset
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 30000});
+            await waitForShellInstalled(page);
+            await waitForDataCached(page);
+
+            await context.close();
+            context = null;
+
+            // Server now accepts users.jsonl and never sends headers: worker falls back after 8 s
+            hangMode = true;
+            context  = await launchProfile(profile);
+            page     = context.pages()[0] || await context.newPage();
+            trackErrors(page, errors);
+
+            const startedAt = Date.now();
+
+            await openBookmark(page, `${origin}/devindex/`);
+            await expect(page.locator('.neo-grid-row')).toHaveCount(2, {timeout: 20000});
+            await expect(page.locator('.devindex-offline-data-label')).toHaveText('Offline, list of 1 January', {timeout: 10000});
+
+            const elapsedMs = Date.now() - startedAt;
+
+            expect(hangRequests).toBeGreaterThan(0);
+            expect(elapsedMs).toBeGreaterThanOrEqual(7500);
+            expect(elapsedMs).toBeLessThan(20000);
+
+            const rowsText = (await page.locator('.neo-grid-row').allInnerTexts()).join('\n');
+
+            expect(rowsText).toContain('alice');
+            expect(rowsText).toContain('bob');
+            expect(errors).toEqual([])
+        } finally {
+            context && await context.close().catch(() => {});
+            await server.closeAll();
             fs.rmSync(out,     {recursive: true, force: true});
             fs.rmSync(profile, {recursive: true, force: true})
         }

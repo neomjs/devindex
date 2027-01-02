@@ -12,9 +12,10 @@ import ServiceBase from './node_modules/neo.mjs/src/worker/ServiceBase.mjs';
  * - production build and root image requests answer from that same cache, so a shell never mixes files of two builds;
  * - the mount document and production `neo-config.json` refresh online with the cached complete build as the offline
  *   fallback, so an online visit discovers a new build while a failed install never overwrites the active build;
- * - `users.jsonl` under the mount uses a dedicated `dataCacheName` (separate from the build-keyed shell cache):
- *   a cached complete snapshot answers immediately while a background revalidation refreshes it, commits only after
- *   the entire body arrives intact, and notifies window clients when the dataset changed;
+ * - `users.jsonl` under the mount is network-first, clones `200 OK` responses into a dedicated `dataCacheName`
+ *   (separate from the build-keyed shell cache) unless the stored ETag matches, falls back to the stored list when
+ *   offline, on non-OK status, or after `dataNetworkTimeout` without headers, and notifies window clients with the
+ *   stored list's date;
  * - other `/resources/data/*` files (such as `manifest.json` or `threshold.json`) stay network-only;
  * - `cachePaths` and `networkFirstPaths` stay empty, so no unmatched request is dynamically cached under the mount;
  * - `install` precaches the assembler's shell manifest and activates only after every file succeeded.
@@ -38,6 +39,12 @@ class ServiceWorker extends ServiceBase {
          * @reactive
          */
         dataCacheName_: 'devindex-data-v1',
+        /**
+         * @summary Milliseconds to wait for `users.jsonl` response headers before aborting and answering from the
+         * stored list when a cached copy is available.
+         * @member {Number} dataNetworkTimeout=8000
+         */
+        dataNetworkTimeout: 8000,
         /**
          * @summary The shell manifest the assembler writes at the project mount, beside this worker.
          * @member {String} shellManifestPath='devindex-shell.json'
@@ -83,7 +90,7 @@ class ServiceWorker extends ServiceBase {
      * @protected
      */
     beforeGetDataCacheName(value) {
-        const {scope} = globalThis.registration || {};
+        let {scope} = globalThis.registration || {};
 
         return `${value}:${scope ? new URL(scope).pathname : ''}`
     }
@@ -182,9 +189,8 @@ class ServiceWorker extends ServiceBase {
             return false
         }
 
-        const
-            url   = new URL(request.url),
-            mount = this.getMountUrl();
+        let mount = this.getMountUrl(),
+            url   = new URL(request.url);
 
         return url.origin === mount.origin
             && url.pathname.startsWith(mount.pathname)
@@ -317,194 +323,121 @@ class ServiceWorker extends ServiceBase {
     }
 
     /**
-     * @summary Stale-while-revalidate handler for `users.jsonl` backed by `dataCacheName`: serves the last complete
-     * snapshot immediately on hit while refreshing in the background, or streams live on miss and commits only a
-     * verified complete body.
+     * @summary Tells controlled window clients whether `users.jsonl` came from the offline cache and its date.
+     * @param {Response|null} cached Cached response served offline, or `null` when live network answered.
+     * @returns {Promise<void>}
+     * @protected
+     */
+    async notifyUsersDataOffline(cached) {
+        let date    = cached ? (cached.headers.get('last-modified') || cached.headers.get('date') || null) : null,
+            offline = Boolean(cached);
+
+        for (const client of await globalThis.clients?.matchAll?.({type: 'window'}) || []) {
+            client.postMessage({action: 'devindexOfflineData', date, destination: 'main', offline})
+        }
+    }
+
+    /**
+     * @summary Network-first `users.jsonl` handler: streams live, clones `200` into `dataCacheName` unless the stored
+     * ETag matches, cancels the clone if the page stops reading, and falls back on error or after `dataNetworkTimeout`.
      * @param {FetchEvent} event
      * @returns {Promise<Response>}
      */
     async respondUsersData(event) {
-        const
-            {request} = event,
-            url       = new URL(request.url),
-            cacheKey  = `${url.origin}${url.pathname}`;
-
-        let cache, cached;
+        let me         = this,
+            {request}  = event,
+            url        = new URL(request.url),
+            cacheKey   = `${url.origin}${url.pathname}`,
+            controller = new AbortController(),
+            signal     = request.signal && AbortSignal.any
+                ? AbortSignal.any([request.signal, controller.signal])
+                : controller.signal,
+            cache, cached, error, response, timer;
 
         try {
-            cache  = await caches.open(this.dataCacheName);
+            cache  = await caches.open(me.dataCacheName);
             cached = await cache.match(cacheKey)
         } catch {}
 
-        if (cached) {
-            const refresh = this.refreshUsersData(cacheKey, {
-                etag        : cached.headers.get('etag'),
-                lastModified: cached.headers.get('last-modified')
-            });
+        try {
+            let netFetch = fetch(request, {signal});
 
-            event.waitUntil?.(refresh);
+            netFetch.catch(() => {});
+
+            response = await Promise.race([
+                netFetch,
+                ...(cached ? [new Promise((_, reject) => {
+                    timer = setTimeout(() => {
+                        controller.abort();
+                        reject(new Error('Users data network timeout'))
+                    }, me.dataNetworkTimeout)
+                })] : [])
+            ])
+        } catch (err) {
+            error = err
+        } finally {
+            clearTimeout(timer)
+        }
+
+        if (response?.ok) {
+            let etag = response.headers.get('etag');
+
+            if (cache && response.status === 200 && (!etag || cached?.headers.get('etag') !== etag)) {
+                let clone = response.clone();
+
+                event.waitUntil?.(cache.put(cacheKey, clone).catch(() => clone.body?.cancel?.().catch(() => {})));
+                response = me.streamUsersResponse(response, controller)
+            }
+
+            event.waitUntil?.(me.notifyUsersDataOffline(null));
+            return response
+        }
+
+        if (cached && !request.signal?.aborted) {
+            event.waitUntil?.(me.notifyUsersDataOffline(cached));
             return cached
         }
 
-        const response = await fetch(request);
-
-        if (cache && response?.ok && response.status === 200) {
-            const
-                clone  = response.clone(),
-                commit = (async () => {
-                    const entry = await this.verifyUsersResponse(clone);
-
-                    entry && await cache.put(cacheKey, entry.response).catch(() => {})
-                })();
-
-            event.waitUntil?.(commit)
+        if (error) {
+            throw error
         }
 
         return response
     }
 
     /**
-     * @summary Revalidates `users.jsonl` in the background, commits only a verified complete snapshot, and notifies
-     * controlled window clients when the dataset changed.
-     * @param {String}      cacheKey
-     * @param {Object}      [validators={}]
-     * @param {String|null} [validators.etag]
-     * @param {String|null} [validators.lastModified]
-     * @returns {Promise<Boolean>}
+     * @summary Streams a live `users.jsonl` response so closing the tab or aborting the read cancels the upstream
+     * fetch and stops the background cache clone from downloading the remainder.
+     * @param {Response}        response   Live network response.
+     * @param {AbortController} controller Fetch controller to abort if the page cancels its stream.
+     * @returns {Response}
      * @protected
      */
-    async refreshUsersData(cacheKey, {etag, lastModified}={}) {
-        try {
-            const headers = new Headers();
-
-            etag ? headers.set('if-none-match', etag) : lastModified && headers.set('if-modified-since', lastModified);
-
-            const response = await fetch(cacheKey, {cache: 'no-cache', headers});
-
-            if (response.status === 304) {
-                return false
-            }
-
-            const entry = await this.verifyUsersResponse(response);
-
-            if (!entry) {
-                return false
-            }
-
-            const
-                cache    = await caches.open(this.dataCacheName),
-                nextEtag = response.headers.get('etag');
-
-            if (etag && nextEtag && etag === nextEtag) {
-                return false
-            }
-
-            const
-                previous      = await cache.match(cacheKey),
-                previousBytes = previous ? new Uint8Array(await previous.arrayBuffer()) : null;
-
-            let same = Boolean(previousBytes && previousBytes.byteLength === entry.bytes.byteLength);
-
-            for (let i = 0; same && i < entry.bytes.byteLength; i++) {
-                same = previousBytes[i] === entry.bytes[i]
-            }
-
-            if (same) {
-                nextEtag && nextEtag !== etag && await cache.put(cacheKey, entry.response);
-                return false
-            }
-
-            await cache.put(cacheKey, entry.response);
-
-            for (const client of await globalThis.clients?.matchAll?.({type: 'window'}) || []) {
-                client.postMessage({
-                    action     : 'devindexDataUpdated',
-                    destination: 'main',
-                    type       : 'devindex-data-updated',
-                    url        : cacheKey
-                })
-            }
-
-            return true
-        } catch {
-            return false
+    streamUsersResponse(response, controller) {
+        if (!response.body) {
+            return response
         }
-    }
 
-    /**
-     * @summary Reads and verifies a complete `users.jsonl` response (status 200, non-empty, matching uncompressed
-     * `Content-Length`, valid JSON object first and last lines) and returns decoded bytes plus a cacheable Response.
-     * @param {Response} response
-     * @returns {Promise<{bytes: Uint8Array, response: Response}|null>}
-     * @protected
-     */
-    async verifyUsersResponse(response) {
-        try {
-            if (!response?.ok || response.status !== 200) {
-                return null
-            }
+        let headers = new Headers(response.headers),
+            reader  = response.body.getReader(),
+            body    = new ReadableStream({
+                async pull(streamController) {
+                    let {done, value} = await reader.read();
 
-            const
-                bytes           = new Uint8Array(await response.arrayBuffer()),
-                contentLength   = response.headers.get('content-length')?.trim(),
-                contentEncoding = response.headers.get('content-encoding')?.trim().toLowerCase(),
-                isSpace         = code => code === 32 || code === 9 || code === 10 || code === 13;
-
-            if (!bytes.byteLength) {
-                return null
-            }
-
-            if ((!contentEncoding || contentEncoding === 'identity') && contentLength) {
-                if (!/^\d+$/.test(contentLength) || bytes.byteLength !== Number(contentLength)) {
-                    return null
+                    done ? streamController.close() : streamController.enqueue(value)
+                },
+                cancel(reason) {
+                    controller.abort();
+                    reader.cancel(reason).catch(() => {})
                 }
-            }
+            });
 
-            let start = 0,
-                end   = bytes.byteLength - 1;
-
-            while (start <= end && isSpace(bytes[start])) start++;
-            while (end >= start && isSpace(bytes[end]))   end--;
-
-            if (start > end) {
-                return null
-            }
-
-            let firstEnd  = start,
-                lastStart = end;
-
-            while (firstEnd <= end && bytes[firstEnd] !== 10 && bytes[firstEnd] !== 13) firstEnd++;
-            while (lastStart > start && bytes[lastStart - 1] !== 10 && bytes[lastStart - 1] !== 13) lastStart--;
-
-            const
-                decoder = new TextDecoder('utf-8', {fatal: true}),
-                isObj   = slice => {
-                    const value = JSON.parse(decoder.decode(slice));
-
-                    return Boolean(
-                        value && typeof value === 'object' && !Array.isArray(value)
-                        && typeof (value.l ?? value.login) === 'string'
-                    )
-                };
-
-            if (!isObj(bytes.subarray(start, firstEnd)) || (lastStart > start && !isObj(bytes.subarray(lastStart, end + 1)))) {
-                return null
-            }
-
-            const headers = new Headers({'content-length': String(bytes.byteLength)});
-
-            for (const name of ['content-type', 'etag', 'last-modified']) {
-                const value = response.headers.get(name);
-
-                value && headers.set(name, value)
-            }
-
-            !headers.has('content-type') && headers.set('content-type', 'application/json');
-
-            return {bytes, response: new Response(bytes, {status: 200, headers})}
-        } catch {
-            return null
+        if (headers.has('content-encoding')) {
+            headers.delete('content-encoding');
+            headers.delete('content-length')
         }
+
+        return new Response(body, {headers, status: response.status, statusText: response.statusText})
     }
 
     /**

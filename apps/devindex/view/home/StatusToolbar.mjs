@@ -67,28 +67,13 @@ class StatusToolbar extends Toolbar {
             text     : 'Stop',
             ui       : 'secondary'
         }, {
-            ntype    : 'container',
-            cls      : ['devindex-data-update-notice'],
+            ntype    : 'label',
+            cls      : ['devindex-offline-data-label'],
             flex     : 'none',
-            layout   : {ntype: 'hbox', align: 'center'},
-            reference: 'data-update-notice',
+            reference: 'offline-data-label',
             role     : 'status',
-            vdom     : {
-                'aria-live': 'polite',
-                cn         : []
-            },
-            items    : [{
-                ntype    : 'button',
-                cls      : ['devindex-data-update-button'],
-                flex     : 'none',
-                handler  : 'up.onDataUpdateClick',
-                height   : 22,
-                hidden   : true,
-                iconCls  : 'fa-solid fa-arrows-rotate',
-                reference: 'data-update-button',
-                text     : 'Newer index ready — Reload',
-                ui       : 'secondary'
-            }]
+            text     : '',
+            vdom     : {'aria-live': 'polite'}
         }, {
             ntype : 'container',
             cls   : ['devindex-stats-container'],
@@ -107,6 +92,10 @@ class StatusToolbar extends Toolbar {
             }]
         }]
     }
+    /**
+     * @member {Intl.DateTimeFormat} dateFormatter=new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'long', timeZone: 'UTC'})
+     */
+    dateFormatter = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'long', timeZone: 'UTC'})
     /**
      * @member {Intl.NumberFormat} numberFormatter=new Intl.NumberFormat()
      */
@@ -135,19 +124,19 @@ class StatusToolbar extends Toolbar {
     }
 
     /**
-     * @summary Syncs the newer-dataset reload notice when this toolbar attaches to a window.
-     * @param {Number|String|null} value
-     * @param {Number|String|null} oldValue
+     * @summary Syncs the offline-list date notice when this toolbar attaches to a window.
+     * @param {Number|String|null} value    Current window id.
+     * @param {Number|String|null} oldValue Previous window id.
      * @protected
      */
     afterSetWindowId(value, oldValue) {
         super.afterSetWindowId(value, oldValue);
-        value && this.isConstructed && this.syncDataUpdateNotice()
+        value && this.isConstructed && this.syncOfflineDataNotice()
     }
 
     /**
      * @summary Detaches the worker config listener before destruction.
-     * @param {...*} args
+     * @param {...*} args Destroy arguments forwarded to superclass.
      */
     destroy(...args) {
         Neo.currentWorker?.un?.('neoConfigChange', this.onNeoConfigChange, this);
@@ -155,7 +144,7 @@ class StatusToolbar extends Toolbar {
     }
 
     /**
-     * @summary Hydrates counts, streaming visibility, and any pending data-update notice once child items exist.
+     * @summary Hydrates counts, streaming visibility, and any offline-list date notice once child items exist.
      */
     onConstructed() {
         super.onConstructed();
@@ -164,35 +153,16 @@ class StatusToolbar extends Toolbar {
 
         Neo.currentWorker?.on?.('neoConfigChange', me.onNeoConfigChange, me);
         me.store && me.syncFromStore();
-        me.syncDataUpdateNotice()
+        me.syncOfflineDataNotice()
     }
 
     /**
-     * @summary Reloads the window so the newly cached contributor snapshot takes effect.
-     */
-    onDataUpdateClick() {
-        Neo.Main.reloadWindow({windowId: this.windowId})
-    }
-
-    /**
-     * @summary Reveals the reload notice when the service worker stores a newer dataset for this window.
-     * @param {Object} config
+     * @summary Syncs the offline-list notice when the service worker updates offline state for this window.
+     * @param {Object} config Changed `Neo.config` keys.
      * @protected
      */
     onNeoConfigChange(config) {
-        config?.dataUpdateWindows && this.syncDataUpdateNotice()
-    }
-
-    /**
-     * @summary Toggles the newer-dataset reload button based on this window's update flag in `Neo.config`.
-     * @protected
-     */
-    syncDataUpdateNotice() {
-        let button = this.getReference('data-update-button');
-
-        if (button) {
-            button.hidden = !Boolean(this.windowId && Neo.config.dataUpdateWindows?.[this.windowId])
-        }
+        config?.offlineDataWindows && this.syncOfflineDataNotice()
     }
 
     /**
@@ -282,6 +252,24 @@ class StatusToolbar extends Toolbar {
         } else if (isStreaming) {
             me.updateLabels();
             me.setStreamingControlsHidden(false)
+        }
+    }
+
+    /**
+     * @summary Updates the offline-list date label from this window's offline state in `Neo.config`.
+     * @protected
+     */
+    syncOfflineDataNotice() {
+        let me    = this,
+            label = me.getReference('offline-data-label'),
+            state = me.windowId && Neo.config.offlineDataWindows?.[me.windowId];
+
+        if (label) {
+            let parsed = state?.date ? Date.parse(state.date) : NaN;
+
+            label.text = state?.offline
+                ? (Number.isNaN(parsed) ? 'Offline, cached list' : `Offline, list of ${me.dateFormatter.format(new Date(parsed))}`)
+                : ''
         }
     }
 

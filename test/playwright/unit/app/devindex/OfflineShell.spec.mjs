@@ -198,10 +198,11 @@ test.describe('DevIndex offline shell worker', () => {
     });
 
     test.afterEach(() => {
-        globalThis.clients      = originalClients;
-        globalThis.registration = originalRegistration;
-        globalThis.skipWaiting  = originalSkipWaiting;
-        worker.buildId          = null
+        globalThis.clients        = originalClients;
+        globalThis.registration   = originalRegistration;
+        globalThis.skipWaiting    = originalSkipWaiting;
+        worker.buildId            = null;
+        worker.dataNetworkTimeout = 8000
     });
 
     test('shell and data cache names stay scoped to the mount and separated from each other', () => {
@@ -380,16 +381,18 @@ test.describe('DevIndex offline shell worker', () => {
         await expect(offline.response()).rejects.toThrow(/offline/)
     });
 
-    test('users.jsonl commits complete body to dedicated dataCacheName on miss and answers offline', async () => {
+    test('users.jsonl is network-first: changed list shows no old row, skips matching ETag, and stays out of shell cache', async () => {
         const
-            dataUrl = `${MOUNT}apps/devindex/resources/data/users.jsonl`,
-            payload = '{"l":"alice","tc":100}\n{"l":"bob","tc":50}';
+            dataUrl  = `${MOUNT}apps/devindex/resources/data/users.jsonl`,
+            v1       = '{"l":"alice","tc":100}\n{"l":"bob","tc":50}\n',
+            v2       = '{"l":"carol","tc":200}\n{"l":"dave","tc":75}\n',
+            messages = mockWindowClients();
 
         mockNetwork({
             [dataUrl]: {
-                body   : payload,
+                body   : v1,
                 type   : 'application/json',
-                headers: {'content-encoding': 'gzip', 'content-length': '12', etag: '"v1"'}
+                headers: {etag: '"v1"', 'last-modified': 'Fri, 01 Jan 2027 06:00:00 GMT'}
             }
         });
 
@@ -397,102 +400,125 @@ test.describe('DevIndex offline shell worker', () => {
 
         const
             onFetch = worker.onFetch.bind(worker),
-            miss    = fetchEvent(request(dataUrl));
+            first   = fetchEvent(request(dataUrl));
 
         expect(worker.isShellAssetRequest(request(dataUrl))).toBe(false);
         expect(worker.isUsersDataRequest(request(dataUrl))).toBe(true);
 
-        onFetch(miss);
-
-        const live = await miss.response();
-
-        expect(await live.text()).toBe(payload);
-        await miss.settled();
+        onFetch(first);
+        expect(await (await first.response()).text()).toBe(v1);
+        await first.settled();
 
         // Stored strictly in dataCacheName, never in the build-keyed shell cache
         expect(await (await caches.open(worker.cacheName)).match(dataUrl, {ignoreSearch: true})).toBeUndefined();
 
-        const cached = await (await caches.open(worker.dataCacheName)).match(dataUrl);
+        const dataCache = await caches.open(worker.dataCacheName);
 
-        expect(cached).toBeTruthy();
-        expect(cached.headers.get('etag')).toBe('"v1"');
-        expect(cached.headers.get('content-encoding')).toBeNull();
-        expect(cached.headers.get('content-length')).toBe(String(Buffer.byteLength(payload)));
-        expect(await cached.text()).toBe(payload);
+        expect(await (await dataCache.match(dataUrl)).text()).toBe(v1);
+        expect(messages.at(-1)).toEqual({action: 'devindexOfflineData', date: null, destination: 'main', offline: false});
 
-        // Offline: cached snapshot answers immediately without touching network
+        // Matching ETag skips cache.put() completely
+        let puts = 0;
+        const originalPut = dataCache.put.bind(dataCache);
+
+        dataCache.put = (...args) => {
+            puts++;
+            return originalPut(...args)
+        };
+
+        const same = fetchEvent(request(dataUrl));
+
+        onFetch(same);
+        expect(await (await same.response()).text()).toBe(v1);
+        await same.settled();
+        expect(puts).toBe(0);
+
+        // Changed list online streams v2 directly with zero old rows and updates the cache
+        mockNetwork({
+            [dataUrl]: {
+                body   : v2,
+                type   : 'application/json',
+                headers: {etag: '"v2"', 'last-modified': 'Sat, 02 Jan 2027 06:00:00 GMT'}
+            }
+        });
+
+        const changed = fetchEvent(request(dataUrl));
+
+        onFetch(changed);
+
+        const changedText = await (await changed.response()).text();
+
+        await changed.settled();
+
+        expect(changedText).toBe(v2);
+        expect(changedText).not.toContain('alice');
+        expect(puts).toBe(1);
+        expect(await (await dataCache.match(dataUrl)).text()).toBe(v2);
+        expect(messages.at(-1)).toEqual({action: 'devindexOfflineData', date: null, destination: 'main', offline: false})
+    });
+
+    test('users.jsonl falls back to stored list with date when offline or non-OK, and fails cleanly on cold miss', async () => {
+        const
+            dataUrl  = `${MOUNT}apps/devindex/resources/data/users.jsonl`,
+            v1       = '{"l":"alice","tc":100}\n{"l":"bob","tc":50}\n',
+            date     = 'Fri, 01 Jan 2027 06:00:00 GMT',
+            messages = mockWindowClients(),
+            onFetch  = worker.onFetch.bind(worker);
+
+        // Cold miss offline rejects; cold miss 500 passes through
         globalThis.fetch = async () => {
             throw new Error('offline')
         };
 
-        const offline = fetchEvent(request(dataUrl));
+        const coldOffline = fetchEvent(request(dataUrl));
 
-        onFetch(offline);
+        onFetch(coldOffline);
+        await expect(coldOffline.response()).rejects.toThrow(/offline/);
 
-        const offlineResponse = await offline.response();
+        mockNetwork({[dataUrl]: {body: 'error', status: 500, type: 'text/plain'}});
 
-        expect(await offlineResponse.text()).toBe(payload);
-        await offline.settled()
-    });
+        const coldError = fetchEvent(request(dataUrl));
 
-    test('users.jsonl miss refuses truncated, aborted, empty, HTML, and non-200 responses', async () => {
-        const
-            dataUrl = `${MOUNT}apps/devindex/resources/data/users.jsonl`,
-            onFetch = worker.onFetch.bind(worker),
-            cases   = [
-                {body: '{"l":"alice"}\n{"l":"bo', type: 'application/json'},
-                {body: '{"l":"alice"}\n', type: 'application/json', headers: {'content-length': '200'}},
-                {body: '', type: 'application/json'},
-                {body: '<!doctype html><html>error</html>', type: 'text/html'},
-                {body: '{"error":"unavailable"}', type: 'application/json'},
-                {body: '{"l":"alice"}', status: 500, type: 'application/json'},
-                {body: '{"l":"alice"}', status: 206, type: 'application/json'},
-                () => ({
-                    ok     : true,
-                    status : 200,
-                    headers: new Headers({'content-type': 'application/json'}),
-                    clone() {
-                        return {
-                            ok     : true,
-                            status : 200,
-                            headers: new Headers({'content-type': 'application/json'}),
-                            arrayBuffer: async () => {
-                                throw new Error('aborted mid-stream')
-                            }
-                        }
-                    }
-                })
-            ];
+        onFetch(coldError);
+        expect((await coldError.response()).status).toBe(500);
+        await coldError.settled();
 
-        for (const scenario of cases) {
-            stores = installCaches();
+        // Populate data cache, then verify both offline rejection and HTTP 500 serve cached v1 with date
+        const cache = await caches.open(worker.dataCacheName);
+
+        await cache.put(dataUrl, new Response(v1, {
+            status : 200,
+            headers: {'content-type': 'application/json', etag: '"v1"', 'last-modified': date}
+        }));
+
+        for (const scenario of [new Error('offline'), {body: 'error', status: 503, type: 'text/plain'}]) {
+            messages.length = 0;
             mockNetwork({[dataUrl]: scenario});
 
             const event = fetchEvent(request(dataUrl));
 
             onFetch(event);
-            await event.response();
+            expect(await (await event.response()).text()).toBe(v1);
             await event.settled();
-
-            const cache = await caches.open(worker.dataCacheName);
-
-            expect(await cache.match(dataUrl)).toBeUndefined()
+            expect(messages).toEqual([{action: 'devindexOfflineData', date, destination: 'main', offline: true}])
         }
     });
 
-    test('users.jsonl cache hit serves stale immediately, refreshes in background, and notifies on change', async () => {
+    test('users.jsonl returns the new list when storage is full or cache.put rejects, keeping stored v1 intact', async () => {
         const
             dataUrl  = `${MOUNT}apps/devindex/resources/data/users.jsonl`,
-            v1       = '{"l":"alice","tc":100}\n{"l":"bob","tc":50}\n',
-            v2       = '{"l":"alice","tc":200}\n{"l":"carol","tc":75}\n',
+            v1       = '{"l":"alice","tc":100}\n',
+            v2       = '{"l":"carol","tc":200}\n',
             messages = mockWindowClients(),
             cache    = await caches.open(worker.dataCacheName);
 
         await cache.put(dataUrl, new Response(v1, {status: 200, headers: {'content-type': 'application/json', etag: '"v1"'}}));
 
-        const calls = mockNetwork({
-            [dataUrl]: {body: v2, type: 'application/json', headers: {etag: '"v2"'}}
-        });
+        cache.put = async () => {
+            throw new DOMException('Quota exceeded', 'QuotaExceededError')
+        };
+
+        mockNetwork({[dataUrl]: {body: v2, type: 'application/json', headers: {etag: '"v2"'}}});
 
         const
             onFetch = worker.onFetch.bind(worker),
@@ -500,61 +526,86 @@ test.describe('DevIndex offline shell worker', () => {
 
         onFetch(event);
 
-        // Immediately returns v1 before background revalidation commits v2
-        expect(await (await event.response()).text()).toBe(v1);
+        const text = await (await event.response()).text();
+
         await event.settled();
 
-        expect(calls).toHaveLength(1);
-        expect(calls[0].init.cache).toBe('no-cache');
-        expect(calls[0].init.headers.get('if-none-match')).toBe('"v1"');
-
-        // Cache now holds v2 and clients were notified
-        expect(await (await cache.match(dataUrl)).text()).toBe(v2);
-        expect(messages).toEqual([{
-            action     : 'devindexDataUpdated',
-            destination: 'main',
-            type       : 'devindex-data-updated',
-            url        : dataUrl
-        }])
+        expect(text).toBe(v2);
+        expect(await (await cache.match(dataUrl)).text()).toBe(v1);
+        expect(messages.at(-1)).toEqual({action: 'devindexOfflineData', date: null, destination: 'main', offline: false})
     });
 
-    test('users.jsonl revalidation stays silent on 304, matching ETag, identical bytes, or broken update', async () => {
+    test('users.jsonl falls back to stored list when network hangs past dataNetworkTimeout, and stops clone on reader cancel', async () => {
         const
-            dataUrl = `${MOUNT}apps/devindex/resources/data/users.jsonl`,
-            v1      = '{"l":"alice","tc":100}\n{"l":"bob","tc":50}\n',
-            onFetch = worker.onFetch.bind(worker),
-            cases   = [
-                {etag: '"v1"', response: {status: 304, headers: {etag: '"v1"'}}},
-                {etag: '"v1"', response: {body: v1, type: 'application/json', headers: {etag: '"v1"'}}},
-                {etag: null,   response: {body: v1, type: 'application/json'}},
-                {etag: '"v1"', response: {body: '{"l":"alice"}\n{"l":"trun', type: 'application/json', headers: {etag: '"v2"'}}},
-                {
-                    etag    : '"v1"',
-                    response: {body: '{"l":"alice"}\n', type: 'application/json', headers: {'content-length': '999', etag: '"v2"'}}
-                },
-                {etag: '"v1"', response: {body: 'error', status: 500, type: 'text/plain'}},
-                {etag: '"v1"', response: new Error('network reset')}
-            ];
+            dataUrl  = `${MOUNT}apps/devindex/resources/data/users.jsonl`,
+            v1       = '{"l":"alice","tc":100}\n',
+            date     = 'Fri, 01 Jan 2027 06:00:00 GMT',
+            messages = mockWindowClients(),
+            cache    = await caches.open(worker.dataCacheName),
+            onFetch  = worker.onFetch.bind(worker);
 
-        for (const {etag, response} of cases) {
-            stores = installCaches();
-            const
-                messages = mockWindowClients(),
-                cache    = await caches.open(worker.dataCacheName),
-                headers  = {'content-type': 'application/json', ...(etag ? {etag} : {})};
+        worker.dataNetworkTimeout = 40;
+        await cache.put(dataUrl, new Response(v1, {
+            status : 200,
+            headers: {'content-type': 'application/json', etag: '"v1"', 'last-modified': date}
+        }));
 
-            await cache.put(dataUrl, new Response(v1, {status: 200, headers}));
-            mockNetwork({[dataUrl]: response});
+        let aborted = false;
 
-            const event = fetchEvent(request(dataUrl));
+        globalThis.fetch = (_input, init) => new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+                aborted = true;
+                reject(new DOMException('Aborted', 'AbortError'))
+            })
+        });
 
-            onFetch(event);
-            expect(await (await event.response()).text()).toBe(v1);
-            await event.settled();
+        const hanging = fetchEvent(request(dataUrl));
 
-            expect(messages).toEqual([]);
-            expect(await (await cache.match(dataUrl)).text()).toBe(v1)
-        }
+        onFetch(hanging);
+        expect(await (await hanging.response()).text()).toBe(v1);
+        await hanging.settled();
+
+        expect(aborted).toBe(true);
+        expect(messages).toEqual([{action: 'devindexOfflineData', date, destination: 'main', offline: true}]);
+
+        // Caller abort must not fall back to the cached copy
+        const callerController = new AbortController();
+
+        callerController.abort();
+
+        const callerAbortEvent = fetchEvent({...request(dataUrl), signal: callerController.signal});
+
+        globalThis.fetch = async () => {
+            throw new DOMException('Aborted by caller', 'AbortError')
+        };
+
+        onFetch(callerAbortEvent);
+        await expect(callerAbortEvent.response()).rejects.toThrow(/Aborted by caller/);
+
+        // Reader cancel on a live streaming response aborts the upstream fetch so the clone stops reading
+        let streamAborted = false;
+
+        globalThis.fetch = async (_input, init) => new Response(new ReadableStream({
+            start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"l":"carol"}\n'));
+                init?.signal?.addEventListener('abort', () => {
+                    streamAborted = true;
+                    controller.error(new DOMException('Aborted', 'AbortError'))
+                })
+            }
+        }), {status: 200, headers: {'content-type': 'application/json', etag: '"v2"'}});
+
+        const cancelEvent = fetchEvent(request(dataUrl));
+
+        onFetch(cancelEvent);
+
+        const
+            streamRes = await cancelEvent.response(),
+            reader    = streamRes.body.getReader();
+
+        await reader.read();
+        await reader.cancel();
+        expect(streamAborted).toBe(true)
     });
 
     test('unmatched requests are not intercepted or dynamically cached under the mount', async () => {

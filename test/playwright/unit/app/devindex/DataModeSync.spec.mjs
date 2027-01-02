@@ -275,9 +275,9 @@ test.describe('DevIndex dataMode sync (StatusToolbar + Sparkline usePulse bindin
         }
     });
 
-    test('StatusToolbar surfaces the newer-dataset reload notice strictly for the flagged window', () => {
+    test('StatusToolbar renders the offline list date strictly for the flagged window and clears when online', () => {
         const
-            previousConfig = Neo.config.dataUpdateWindows,
+            previousConfig = Neo.config.offlineDataWindows,
             previousWorker = Neo.currentWorker,
             listeners      = [];
 
@@ -294,30 +294,35 @@ test.describe('DevIndex dataMode sync (StatusToolbar + Sparkline usePulse bindin
                     idx >= 0 && listeners.splice(idx, 1)
                 }
             };
-            Neo.config.dataUpdateWindows = {'win-1': 'https://example.test/devindex/apps/devindex/resources/data/users.jsonl'};
+            Neo.config.offlineDataWindows = {
+                'win-1': {date: 'Fri, 01 Jan 2027 06:00:00 GMT', offline: true}
+            };
 
             const
                 toolbarA = Neo.create(StatusToolbar, {appName, windowId: 'win-1'}),
                 toolbarB = Neo.create(StatusToolbar, {appName, windowId: 'win-2'}),
-                noticeA  = toolbarA.getReference('data-update-notice'),
-                buttonA  = toolbarA.getReference('data-update-button'),
-                buttonB  = toolbarB.getReference('data-update-button');
+                labelA   = toolbarA.getReference('offline-data-label'),
+                labelB   = toolbarB.getReference('offline-data-label');
 
-            expect(noticeA.vdom.role).toBe('status');
-            expect(noticeA.vdom['aria-live']).toBe('polite');
-            expect(buttonA.hidden).toBe(false);
-            expect(buttonB.hidden).toBe(true);
+            expect(labelA.vdom.role).toBe('status');
+            expect(labelA.vdom['aria-live']).toBe('polite');
+            expect(labelA.text).toBe('Offline, list of 1 January');
+            expect(labelB.text).toBe('');
 
-            Neo.config.dataUpdateWindows['win-2'] = true;
-            listeners.forEach(({fn, scope}) => fn.call(scope, {dataUpdateWindows: Neo.config.dataUpdateWindows}));
-            expect(buttonB.hidden).toBe(false);
+            Neo.config.offlineDataWindows['win-2'] = {date: null, offline: true};
+            listeners.forEach(({fn, scope}) => fn.call(scope, {offlineDataWindows: Neo.config.offlineDataWindows}));
+            expect(labelB.text).toBe('Offline, cached list');
+
+            Neo.config.offlineDataWindows['win-1'] = null;
+            listeners.forEach(({fn, scope}) => fn.call(scope, {offlineDataWindows: Neo.config.offlineDataWindows}));
+            expect(labelA.text).toBe('');
 
             toolbarA.destroy();
             toolbarB.destroy();
             expect(listeners).toHaveLength(0)
         } finally {
-            Neo.currentWorker            = previousWorker;
-            Neo.config.dataUpdateWindows = previousConfig
+            Neo.currentWorker             = previousWorker;
+            Neo.config.offlineDataWindows = previousConfig
         }
     });
 });

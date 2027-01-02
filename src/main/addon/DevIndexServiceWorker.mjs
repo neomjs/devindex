@@ -25,28 +25,7 @@ class DevIndexServiceWorker extends ServiceWorkerAddon {
      */
     construct(config) {
         super.construct(config);
-        WorkerManager.on('message:devindexDataUpdated', this.onDataUpdated, this)
-    }
-
-    /**
-     * @summary Bridges the service worker's newer-dataset notice to this window and the App worker.
-     * @param {Object} data
-     * @param {String} [data.url]
-     * @protected
-     */
-    onDataUpdated(data) {
-        const url = data?.url || null;
-
-        globalThis.dispatchEvent?.(new CustomEvent('devindex-data-updated', {detail: {url}}));
-
-        WorkerManager.setNeoConfig({
-            broadcast: true,
-            config   : {
-                dataUpdateWindows: {
-                    [WorkerManager.windowId]: url || true
-                }
-            }
-        })
+        WorkerManager.on('message:devindexOfflineData', this.onOfflineData, this)
     }
 
     /**
@@ -69,6 +48,26 @@ class DevIndexServiceWorker extends ServiceWorkerAddon {
         }
 
         return url
+    }
+
+    /**
+     * @summary Bridges the service worker's offline-list status and date to this window's App worker config.
+     * @param {Object}      data           Message payload from the service worker.
+     * @param {String|null} [data.date]    HTTP `Last-Modified` or `Date` header of the stored list.
+     * @param {Boolean}     [data.offline] True when the stored list answered in place of the network.
+     * @protected
+     */
+    onOfflineData(data) {
+        let state = data?.offline ? {date: data.date || null, offline: true} : null;
+
+        WorkerManager.setNeoConfig({
+            broadcast: true,
+            config   : {
+                offlineDataWindows: {
+                    [WorkerManager.windowId]: state
+                }
+            }
+        })
     }
 
     /**

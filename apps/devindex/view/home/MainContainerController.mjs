@@ -628,17 +628,34 @@ class MainContainerController extends Controller {
             list       = me.getReference?.('saved-presets-list'),
             savedViews = me.getSavedViewsStore?.();
         if (!list || !savedViews) return;
+        let records = savedViews.items,
+            rows    = list.items || [];
+        if (records.length > 0 && rows.length === records.length && rows.every((row, i) => {
+            let applyBtn = row?.items?.[0];
+            return applyBtn?.presetId === records[i].id && applyBtn?.text === records[i].name
+        })) {
+            rows.forEach((row, i) => {
+                let isActive = me.activePresetId === records[i].id,
+                    applyBtn = row.items[0];
+                row.toggleCls?.('is-active', isActive);
+                applyBtn && (applyBtn.pressed = isActive)
+            });
+            return
+        }
         let items = savedViews.count === 0
             ? [{ntype: 'component', cls: ['devindex-saved-presets-empty'], text: 'No saved views yet'}]
-            : savedViews.items.map(r => ({
-                ntype : 'container',
-                cls   : ['devindex-saved-preset-item'],
-                layout: {ntype: 'hbox', align: 'center'},
-                items : [
-                    {module: Button, ariaLabel: `Apply saved view ${r.name}`,  cls: ['devindex-preset-apply-button'],  flex: 1,      handler: 'onApplyPresetClick',  presetId: r.id, pressed: me.activePresetId === r.id, text: r.name, ui: 'ghost'},
-                    {module: Button, ariaLabel: `Delete saved view ${r.name}`, cls: ['devindex-preset-delete-button'], flex: 'none', handler: 'onDeletePresetClick', iconCls: 'fa-solid fa-trash', presetId: r.id, ui: 'ghost'}
-                ]
-            }));
+            : records.map(r => {
+                let isActive = me.activePresetId === r.id;
+                return {
+                    ntype : 'container',
+                    cls   : isActive ? ['devindex-saved-preset-item', 'is-active'] : ['devindex-saved-preset-item'],
+                    layout: {ntype: 'hbox', align: 'center'},
+                    items : [
+                        {module: Button, ariaLabel: `Apply saved view ${r.name}`,  cls: ['devindex-preset-apply-button'],  flex: 1,      handler: 'onApplyPresetClick',  presetId: r.id, pressed: isActive, text: r.name, ui: 'ghost'},
+                        {module: Button, ariaLabel: `Delete saved view ${r.name}`, cls: ['devindex-preset-delete-button'], flex: 'none', handler: 'onDeletePresetClick', iconCls: 'fa-solid fa-trash', presetId: r.id, ui: 'ghost'}
+                    ]
+                }
+            });
         list.removeAll();
         list.add(items)
     }

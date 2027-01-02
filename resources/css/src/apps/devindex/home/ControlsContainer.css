@@ -18,6 +18,7 @@
         border-right             : none;
         border-top-left-radius   : 8px;
         box-shadow               : var(--devindex-header-shadow);
+        max-height               : 100%;
         opacity                  : 0;
         transition               : opacity 250ms ease-out;
 
@@ -136,7 +137,7 @@
                         }
 
                         &.pressed {
-                            background-color: var(--devindex-saved-views-active-bg);
+                            background-color: transparent;
                             color           : var(--devindex-saved-views-active-text);
 
                             .neo-button-text,
@@ -150,6 +151,28 @@
                         margin   : 0;
                         min-width: 28px;
                         padding  : 4px 6px;
+                    }
+
+                    &.is-active,
+                    &:has(.devindex-preset-apply-button.pressed) {
+                        background-color: var(--devindex-saved-views-active-bg);
+                        border-color    : var(--devindex-saved-views-active-border);
+
+                        .devindex-preset-apply-button,
+                        .devindex-preset-apply-button.pressed,
+                        .devindex-preset-delete-button {
+                            --neo-button-background-color        : transparent;
+                            --neo-button-background-color-pressed: transparent;
+
+                            background-color: transparent;
+                            border-color    : transparent;
+                            color           : var(--devindex-saved-views-active-text);
+
+                            .neo-button-text,
+                            .neo-button-glyph {
+                                color: var(--devindex-saved-views-active-text);
+                            }
+                        }
                     }
                 }
             }

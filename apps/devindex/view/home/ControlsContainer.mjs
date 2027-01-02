@@ -167,7 +167,7 @@ class ControlsContainer extends Container {
                     listeners : {change: 'onSponsorsChange'},
                     reference : 'sponsors-checkbox',
                     style     : {marginTop: '.3em'},
-                    valueLabel: 'Sponsors Only',
+                    valueLabel: 'Sponsorable Only',
                     width     : 200
                 }, {
                     module    : CheckBox,

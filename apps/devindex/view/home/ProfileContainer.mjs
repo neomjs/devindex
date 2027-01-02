@@ -482,17 +482,6 @@ class ProfileContainer extends Container {
     }
 
     /**
-     * @summary Resolves the main DevIndex window's URL for constructing canonical profile permalinks
-     * even while this panel's content is detached in a secondary pop-out window.
-     * @returns {String}
-     */
-    getShareBaseUrl() {
-        let config = Neo.windowConfigs?.[this.windowId] || Neo.config;
-
-        return config?.url?.href || config?.url?.base || ''
-    }
-
-    /**
      * @summary Hides the inline popup-blocked notice.
      */
     hidePopupBlockedNotice() {
@@ -628,7 +617,7 @@ class ProfileContainer extends Container {
         let content        = me.profileContent || me.getReference('profile-content'),
             btn            = content?.getReference('profile-copy-link-button'),
             status         = content?.getReference('profile-copy-status'),
-            url            = PermalinkService.buildShareUrl({baseUrl: me.getShareBaseUrl(), state: {user: login}}),
+            url            = PermalinkService.buildShareUrl({baseUrl: PermalinkService.getShareBaseUrl(me.windowId), state: {user: login}}),
             targetWindowId = me.isPoppedOut ? (content?.windowId || me.windowId) : me.windowId,
             token          = ++me.copyFeedbackToken,
             copied         = false;
@@ -692,7 +681,7 @@ class ProfileContainer extends Container {
         let me = this;
 
         me.hideUnknownUserNotice();
-        me.getController?.()?.onUnknownUserNoticeDismissed?.()
+        me.getController()?.onUnknownUserNoticeDismissed()
     }
 
     /**

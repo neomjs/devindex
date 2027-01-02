@@ -37,6 +37,12 @@ class ViewportController extends Controller {
         }
     }
 
+    /**
+     * Monotonic sequence counter invalidating stale `setControlsExpanded` timers after rapid toggle clicks.
+     * @member {Number} controlsToggleSeq=0
+     * @protected
+     */
+    controlsToggleSeq = 0
     /** @member {Object|null} ecosystemReturnTarget=null */
     ecosystemReturnTarget = null
     /** @member {Function|null} pendingFocusCancel=null */
@@ -73,13 +79,13 @@ class ViewportController extends Controller {
      */
     addCompareLogin(login) {
         let me      = this,
-            current = me.getState?.('compareLogins') || [],
+            current = me.getState('compareLogins') || [],
             result  = CompareService.addLogin(current, login);
 
         if (result.added) {
             me.setState('compareLogins', result.logins);
 
-            if (me.isCompareViewActive?.()) {
+            if (me.isCompareViewActive()) {
                 me.syncCompareRoute(result.logins, true)
             }
         }
@@ -244,9 +250,9 @@ class ViewportController extends Controller {
      * @protected
      */
     getCardIndex(reference, fallback=-1) {
-        let mainCard = this.getReference?.('main-content'),
+        let mainCard = this.getReference('main-content'),
             items    = mainCard?.items || [],
-            target   = this.getReference?.(reference),
+            target   = this.getReference(reference),
             index    = target ? items.indexOf(target) : -1;
 
         if (index < 0) {
@@ -262,7 +268,7 @@ class ViewportController extends Controller {
      * @protected
      */
     getHomeController() {
-        let homeView = this.getReference?.('main-content')?.items?.[this.getCardIndex('home-view', 0)];
+        let homeView = this.getReference('main-content')?.items?.[this.getCardIndex('home-view', 0)];
 
         return homeView?.controller || null
     }
@@ -290,7 +296,7 @@ class ViewportController extends Controller {
     isCompareViewActive() {
         let index = this.getCardIndex('compare-view');
 
-        return index >= 0 && this.getReference?.('main-content')?.layout?.activeIndex === index
+        return index >= 0 && this.getReference('main-content')?.layout?.activeIndex === index
     }
 
     /**
@@ -299,7 +305,7 @@ class ViewportController extends Controller {
      * @protected
      */
     isHomeViewActive() {
-        return this.getReference?.('main-content')?.layout?.activeIndex === this.getCardIndex('home-view', 0)
+        return this.getReference('main-content')?.layout?.activeIndex === this.getCardIndex('home-view', 0)
     }
 
     /**
@@ -336,7 +342,7 @@ class ViewportController extends Controller {
     onCompareRoute(params, value, oldValue) {
         let me           = this,
             hashString   = value?.hashString || '',
-            current      = me.getState?.('compareLogins') || [],
+            current      = me.getState('compareLogins') || [],
             toggleBtn    = me.getReference('controls-toggle-button'),
             mainCard     = me.getReference('main-content'),
             compareIndex = me.getCardIndex('compare-view');
@@ -348,10 +354,10 @@ class ViewportController extends Controller {
             let routeLogins = CompareService.parseCompareParam(hashString);
 
             if (routeLogins.join(',').toLowerCase() !== current.join(',').toLowerCase()) {
-                me.setState?.('compareLogins', routeLogins)
+                me.setState('compareLogins', routeLogins)
             }
         } else if (current.length > 0 && !hashString.includes('?')) {
-            me.syncCompareRoute?.(current, true)
+            me.syncCompareRoute(current, true)
         }
 
         me.ensureContributorsLoaded();
@@ -364,7 +370,7 @@ class ViewportController extends Controller {
             mainCard.layout.activeIndex = compareIndex
         }
 
-        me.syncHeaderActiveButton?.('compare-button')
+        me.syncHeaderActiveButton('compare-button')
     }
 
     /**
@@ -391,6 +397,15 @@ class ViewportController extends Controller {
                 if (hashLogins.length > 0) {
                     me.setState('compareLogins', hashLogins)
                 }
+            } else if (PermalinkService.isHomeHash(rawHash) && !rawHash.includes('?')) {
+                let bootHome = PermalinkService.parse(ViewportController.getBootSearch(config));
+
+                if (PermalinkService.hasActiveState(bootHome)) {
+                    let route = PermalinkService.formatHomeRoute(bootHome);
+
+                    me.pendingHomePermalink = bootHome;
+                    me.syncHomeRoute(route, true)
+                }
             }
         } else {
             let bootSearch   = ViewportController.getBootSearch(config),
@@ -399,16 +414,16 @@ class ViewportController extends Controller {
             if (searchLogins.length > 0) {
                 me.setState('compareLogins', searchLogins);
                 me.defaultHash = CompareService.formatCompareRoute(searchLogins);
-                me.syncCompareRoute?.(searchLogins, true)
+                me.syncCompareRoute(searchLogins, true)
             } else {
                 let bootHome = PermalinkService.parse(bootSearch);
 
                 if (PermalinkService.hasActiveState(bootHome)) {
                     let route = PermalinkService.formatHomeRoute(bootHome);
 
-                    me.pendingHomePermalink = {hasQuery: true, state: bootHome};
+                    me.pendingHomePermalink = bootHome;
                     me.defaultHash          = route;
-                    me.syncHomeRoute?.(route, true)
+                    me.syncHomeRoute(route, true)
                 }
             }
         }
@@ -497,7 +512,7 @@ class ViewportController extends Controller {
             hashString     = value?.hashString || '',
             selfQueue      = me.pendingSelfHomeRoutes,
             selfEchoIdx    = selfQueue && hashString ? selfQueue.indexOf(hashString) : -1,
-            homeController = me.getHomeController?.();
+            homeController = me.getHomeController();
 
         if (selfEchoIdx >= 0) {
             selfQueue.splice(0, selfEchoIdx + 1);
@@ -509,6 +524,8 @@ class ViewportController extends Controller {
         }
 
         let hasQuery       = hashString.includes('?'),
+            previousRoute  = oldValue?.hashString || me.lastHomeRoute || '',
+            fromHomeQuery  = Boolean(previousRoute && PermalinkService.isHomeHash(previousRoute) && previousRoute.includes('?')),
             toggleBtn      = me.getReference('controls-toggle-button'),
             mainContent    = me.getReference('main-content'),
             pendingPillRef = me.pendingHomeFocusPillRef,
@@ -535,7 +552,7 @@ class ViewportController extends Controller {
             mainContent.layout.activeIndex = me.getCardIndex('home-view', 0)
         }
 
-        me.syncHeaderActiveButton?.('home-button');
+        me.syncHeaderActiveButton('home-button');
 
         if (pendingPillRef) {
             me.focusHomeFilterPill(pendingPillRef, restoreFrom)
@@ -545,27 +562,39 @@ class ViewportController extends Controller {
             let parsed         = PermalinkService.parse(hashString),
                 canonicalRoute = PermalinkService.formatHomeRoute(parsed);
 
-            if (homeController?.applyPermalinkState) {
-                let alreadyApplied = homeController.getCurrentPermalinkRoute?.() === canonicalRoute &&
+            if (homeController) {
+                let alreadyApplied = homeController.getCurrentPermalinkRoute() === canonicalRoute &&
                     (!parsed.user || homeController.selectedRecord?.login?.toLowerCase() === parsed.user.toLowerCase());
 
                 if (!alreadyApplied) {
                     homeController.applyPermalinkState(parsed)
                 }
             } else {
-                me.pendingHomePermalink = {hasQuery: true, state: parsed}
+                me.pendingHomePermalink = parsed
             }
 
             if (hashString && !hashString.startsWith('/')) {
-                me.syncHomeRoute?.(canonicalRoute, true)
+                me.syncHomeRoute(canonicalRoute, true)
             }
         } else {
-            if (hashString && !hashString.startsWith('/')) {
-                me.syncHomeRoute?.('/home', true)
+            if (me.pendingHomePermalink) {
+                if (homeController) {
+                    homeController.applyPermalinkState(me.consumePendingHomePermalink())
+                }
+
+                return
             }
 
-            if (homeController?.syncFromActiveStore) {
-                homeController.syncFromActiveStore()
+            if (hashString && !hashString.startsWith('/')) {
+                me.syncHomeRoute('/home', true)
+            }
+
+            if (homeController) {
+                if (fromHomeQuery) {
+                    homeController.applyPermalinkState(PermalinkService.normalizeState())
+                } else {
+                    homeController.syncFromActiveStore()
+                }
             }
         }
     }
@@ -591,7 +620,7 @@ class ViewportController extends Controller {
      */
     onOpenCompareView() {
         let me      = this,
-            current = me.getState?.('compareLogins') || [];
+            current = me.getState('compareLogins') || [];
 
         me.syncCompareRoute(current, false)
     }
@@ -678,13 +707,13 @@ class ViewportController extends Controller {
      */
     removeCompareLogin(login) {
         let me      = this,
-            current = me.getState?.('compareLogins') || [],
+            current = me.getState('compareLogins') || [],
             next    = CompareService.removeLogin(current, login);
 
         if (next.length !== current.length) {
             me.setState('compareLogins', next);
 
-            if (me.isCompareViewActive?.()) {
+            if (me.isCompareViewActive()) {
                 me.syncCompareRoute(next, true)
             }
         }
@@ -703,7 +732,7 @@ class ViewportController extends Controller {
 
         me.setState('compareLogins', next);
 
-        if (me.isCompareViewActive?.()) {
+        if (me.isCompareViewActive()) {
             me.syncCompareRoute(next, true)
         }
 
@@ -731,6 +760,10 @@ class ViewportController extends Controller {
             return
         }
 
+        let seq = (me.controlsToggleSeq || 0) + 1;
+
+        me.controlsToggleSeq = seq;
+
         if (button) {
             button.expanded = next;
             button.changeVdomRootKey('aria-expanded', String(next))
@@ -740,7 +773,14 @@ class ViewportController extends Controller {
 
         await me.timeout(next ? 250 : 0);
 
-        if (!me.isDestroyed && gridWrapper && !gridWrapper.isDestroyed) {
+        if (
+            !me.isDestroyed &&
+            me.controlsToggleSeq === seq &&
+            gridWrapper &&
+            !gridWrapper.isDestroyed &&
+            Boolean(controls.cls?.includes('neo-expanded')) === next &&
+            (!button || Boolean(button.expanded) === next)
+        ) {
             gridWrapper.toggleCls('neo-extend-margin-right', next)
         }
     }
@@ -849,7 +889,7 @@ class ViewportController extends Controller {
         let me      = this,
             cleaned = CompareService.normalizeLogin(login),
             lower   = cleaned.toLowerCase(),
-            current = me.getState?.('compareLogins') || [];
+            current = me.getState('compareLogins') || [];
 
         if (!lower) {
             return {added: false, atCapacity: false, logins: current, removed: false}

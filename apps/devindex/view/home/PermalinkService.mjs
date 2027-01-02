@@ -1,17 +1,70 @@
-import Base from '../../../../node_modules/neo.mjs/src/core/Base.mjs';
+import Base         from '../../../../node_modules/neo.mjs/src/core/Base.mjs';
+import CountryFlags from '../../../../node_modules/neo.mjs/src/util/CountryFlags.mjs';
 
 const
     defaultDataMode = 'total',
-    homeHashRegex   = /^#?\/?home(?:\?|$)/i,
+    homeHashRegex   = /^\/?home(?:\?|$)/i,
     truthyFlags     = new Set(['1', 'true', 'yes']),
-    validDataModes  = new Set(['commits', 'private', 'public', 'total']);
+    validDataModes  = new Set(['commits', 'private', 'public', 'total']),
+    yearFieldRegex  = /^(?:c|p|pu)?y\d{4}$/;
+
+const
+    modeDefaultSortField = {
+        commits: 'totalCommits',
+        private: 'totalPrivateContributions',
+        public : 'totalPublicContributions',
+        total  : 'totalContributions'
+    },
+    sortAliasToField = {
+        commits   : 'commitRatio',
+        company   : 'company',
+        followers : 'followers',
+        heuristics: 'heuristics',
+        hireable  : 'isHireable',
+        linkedin  : 'linkedinUrl',
+        login     : 'login',
+        orgs      : 'organizations',
+        private   : 'privateContributionsRatio',
+        rank      : 'rank',
+        repo      : 'topRepo',
+        twitter   : 'twitter',
+        user      : 'login',
+        website   : 'website'
+    },
+    sortFieldToAlias = {
+        commitRatio              : 'commits',
+        company                  : 'company',
+        followers                : 'followers',
+        heuristics               : 'heuristics',
+        isHireable               : 'hireable',
+        linkedinUrl              : 'linkedin',
+        login                    : 'login',
+        organizations            : 'orgs',
+        privateContributionsRatio: 'private',
+        rank                     : 'rank',
+        topRepo                  : 'repo',
+        twitter                  : 'twitter',
+        website                  : 'website'
+    },
+    validSortFields = new Set([
+        ...Object.values(modeDefaultSortField),
+        ...Object.keys(sortFieldToAlias)
+    ]);
+
+const
+    countryByCode = new Map(CountryFlags.countries.map(c => [c.code.toLowerCase(), c.code.toUpperCase()])),
+    countryByName = new Map([
+        ...CountryFlags.countries.map(c => [c.name.toLowerCase(), c.code.toUpperCase()]),
+        ...Object.entries(CountryFlags.aliasMap).map(([alias, code]) => [alias.toLowerCase(), code.toUpperCase()])
+    ]),
+    regionalCodes = new Set(['ak', 'bc', 'eu', 'hi', 'ia', 'lj', 'mb', 'ns', 'on', 'qc', 'sp', 'wi']);
 
 /**
  * @summary Pure URL parsing, normalization, and canonical serialization for DevIndex Home profile
- * and filtered-view permalinks.
+ * and filtered-view permalinks (including active filters, contribution mode, and sort order).
  *
  * Keeps URL query handling deterministic and side-effect free across `#/home?...`, `#home?...`,
- * and boot-time `?search` fallback URLs (including legacy `?country=` and `?q=` aliases).
+ * `/home?...`, and boot-time `?search` fallback URLs (including legacy `?country=de#/home` and `?q=`).
  *
  * @class DevIndex.view.home.PermalinkService
  * @extends Neo.core.Base
@@ -54,6 +107,28 @@ class PermalinkService extends Base {
     }
 
     /**
+     * @summary Returns the default primary sort field for the given contribution data mode.
+     * @param {String} [mode='total'] Contribution mode (`total`, `public`, `private`, `commits`).
+     * @returns {String}
+     * @static
+     */
+    static getDefaultSortField(mode=defaultDataMode) {
+        return modeDefaultSortField[PermalinkService.normalizeDataMode(mode)] || modeDefaultSortField.total
+    }
+
+    /**
+     * @summary Resolves the active window base URL used to build absolute shareable links.
+     * @param {String} [windowId] Target Neo window id.
+     * @returns {String}
+     * @static
+     */
+    static getShareBaseUrl(windowId) {
+        let config = (windowId && Neo.windowConfigs?.[windowId]) || Neo.config;
+
+        return config?.url?.href || config?.url?.base || ''
+    }
+
+    /**
      * @summary Extracts the live normalized permalink state from a `Contributors` store, active contribution mode,
      * and optional selected profile login.
      * @param {Object}              [data={}]               Extraction inputs.
@@ -65,7 +140,7 @@ class PermalinkService extends Base {
      */
     static extractFromStore({dataMode=defaultDataMode, store=null, user=null}={}) {
         let getFilterValue = property => {
-                let filter = store?.getFilter?.(property);
+                let filter = store?.getFilter(property);
 
                 if (!filter || filter.disabled) {
                     return null
@@ -73,8 +148,9 @@ class PermalinkService extends Base {
 
                 return filter.value ?? null
             },
+            activeSorter   = store?.sorters?.[0] || null,
             commitRatio    = getFilterValue('commitRatio'),
-            sponsorsFilter = store?.getFilter?.('hasSponsors');
+            sponsorsFilter = store?.getFilter('hasSponsors');
 
         return PermalinkService.normalizeState({
             bio     : getFilterValue('bio'),
@@ -86,6 +162,7 @@ class PermalinkService extends Base {
             noauto  : commitRatio !== null && commitRatio !== '',
             org     : getFilterValue('organization'),
             repo    : getFilterValue('topRepo'),
+            sort    : activeSorter ? {direction: activeSorter.direction, property: activeSorter.property} : null,
             sponsors: Boolean(sponsorsFilter && !sponsorsFilter.disabled),
             user
         })
@@ -93,26 +170,28 @@ class PermalinkService extends Base {
 
     /**
      * @summary Serializes a permalink state into the canonical `/home` or `/home?...` route string,
-     * omitting empty, false, and default (`mode=total`) entries in a deterministic key order.
+     * omitting empty, false, and default (`mode=total`, mode-default sort) entries in a deterministic key order.
      * @param {Object} [state={}] Raw or normalized permalink state.
      * @returns {String}
      * @static
      */
     static formatHomeRoute(state={}) {
         let normalized = PermalinkService.normalizeState(state),
-            params     = new URLSearchParams();
+            params     = new URLSearchParams(),
+            sortParam  = PermalinkService.formatSortParam(normalized.sort, normalized.mode);
 
-        if (normalized.user)                       params.set('user',     normalized.user);
-        if (normalized.country)                    params.set('country',  normalized.country);
-        if (normalized.hireable)                   params.set('hireable', '1');
-        if (normalized.sponsors)                   params.set('sponsors', '1');
-        if (normalized.login)                      params.set('login',    normalized.login);
-        if (normalized.name)                       params.set('name',     normalized.name);
-        if (normalized.bio)                        params.set('bio',      normalized.bio);
-        if (normalized.org)                        params.set('org',      normalized.org);
-        if (normalized.repo)                       params.set('repo',     normalized.repo);
-        if (normalized.noauto)                     params.set('noauto',   '1');
-        if (normalized.mode !== defaultDataMode)   params.set('mode',     normalized.mode);
+        if (normalized.user)                     params.set('user',     normalized.user);
+        if (normalized.country)                  params.set('country',  normalized.country);
+        if (normalized.hireable)                 params.set('hireable', '1');
+        if (normalized.sponsors)                 params.set('sponsors', '1');
+        if (normalized.login)                    params.set('login',    normalized.login);
+        if (normalized.name)                     params.set('name',     normalized.name);
+        if (normalized.bio)                      params.set('bio',      normalized.bio);
+        if (normalized.org)                      params.set('org',      normalized.org);
+        if (normalized.repo)                     params.set('repo',     normalized.repo);
+        if (normalized.noauto)                   params.set('noauto',   '1');
+        if (normalized.mode !== defaultDataMode) params.set('mode',     normalized.mode);
+        if (sortParam)                           params.set('sort',     sortParam);
 
         let query = params.toString();
 
@@ -120,17 +199,30 @@ class PermalinkService extends Base {
     }
 
     /**
-     * @summary Formats a canonical single-developer profile route (`/home?user=<login>` or `/home`).
-     * @param {String|null|undefined} login GitHub login to encode.
-     * @returns {String}
+     * @summary Formats a normalized sort descriptor into its compact canonical URL token (`<alias>:<asc|desc>`),
+     * returning `null` when it matches the active mode's default descending total sort.
+     * @param {Object|null} sort           Normalized sort `{property, direction}` or `null`.
+     * @param {String}      [mode='total'] Active contribution mode.
+     * @returns {String|null}
      * @static
      */
-    static formatProfileRoute(login) {
-        return PermalinkService.formatHomeRoute({user: login})
+    static formatSortParam(sort, mode=defaultDataMode) {
+        let normalized = PermalinkService.normalizeSort(sort, mode);
+
+        if (!normalized) {
+            return null
+        }
+
+        let defaultField = PermalinkService.getDefaultSortField(mode),
+            token        = normalized.property === defaultField
+                ? 'total'
+                : (sortFieldToAlias[normalized.property] || normalized.property);
+
+        return `${token}:${normalized.direction.toLowerCase()}`
     }
 
     /**
-     * @summary Returns `true` when at least one non-default profile, filter, or mode value is present.
+     * @summary Returns `true` when at least one non-default profile, filter, mode, or sort value is present.
      * @param {Object} [state={}] Raw or normalized permalink state.
      * @returns {Boolean}
      * @static
@@ -149,6 +241,7 @@ class PermalinkService extends Base {
             normalized.org      ||
             normalized.repo     ||
             normalized.noauto   ||
+            normalized.sort     ||
             normalized.mode !== defaultDataMode
         )
     }
@@ -160,7 +253,13 @@ class PermalinkService extends Base {
      * @static
      */
     static isHomeHash(rawHash) {
-        return typeof rawHash === 'string' && homeHashRegex.test(rawHash.trim())
+        if (typeof rawHash !== 'string') {
+            return false
+        }
+
+        let trimmed = rawHash.trim();
+
+        return homeHashRegex.test(trimmed.startsWith('#') ? trimmed.slice(1) : trimmed)
     }
 
     /**
@@ -178,15 +277,24 @@ class PermalinkService extends Base {
     }
 
     /**
-     * @summary Trims and uppercases a country/region filter code, returning `null` when blank.
-     * @param {String|null|undefined} value Raw country code input.
+     * @summary Resolves an ISO 2-letter country code, full country name, or known alias into its canonical uppercase
+     * ISO code via {@link Neo.util.CountryFlags}, returning `null` for blank or unrecognized values.
+     * @param {String|null|undefined} value Raw country code or name input.
      * @returns {String|null}
      * @static
      */
     static normalizeCountry(value) {
-        let cleaned = typeof value === 'string' ? value.trim().toUpperCase() : '';
+        if (typeof value !== 'string') {
+            return null
+        }
 
-        return cleaned || null
+        let cleaned = value.trim().toLowerCase();
+
+        if (!cleaned) {
+            return null
+        }
+
+        return countryByCode.get(cleaned) || countryByName.get(cleaned) || (regionalCodes.has(cleaned) ? cleaned.toUpperCase() : null)
     }
 
     /**
@@ -215,24 +323,107 @@ class PermalinkService extends Base {
     }
 
     /**
+     * @summary Normalizes a URL sort token (`'commits:desc'`, `'rank:asc'`, `'commitRatio:desc'`) or sorter object
+     * against the active contribution mode, returning `null` for invalid fields or the mode's default sort.
+     * @param {String|Object|null|undefined} value          Raw sort string or `{property, direction}` object.
+     * @param {String}                       [mode='total'] Active contribution mode.
+     * @returns {{direction: String, property: String}|null}
+     * @static
+     */
+    static normalizeSort(value, mode=defaultDataMode) {
+        if (!value) {
+            return null
+        }
+
+        let rawProperty, rawDirection;
+
+        if (typeof value === 'string') {
+            let trimmed = value.trim();
+
+            if (!trimmed) {
+                return null
+            }
+
+            let colonIdx = trimmed.indexOf(':');
+
+            if (colonIdx >= 0) {
+                rawProperty  = trimmed.slice(0, colonIdx).trim();
+                rawDirection = trimmed.slice(colonIdx + 1).trim()
+            } else {
+                rawProperty  = trimmed;
+                rawDirection = 'DESC'
+            }
+        } else if (typeof value === 'object') {
+            rawProperty  = value.property;
+            rawDirection = value.direction || 'DESC'
+        } else {
+            return null
+        }
+
+        if (typeof rawProperty !== 'string' || !rawProperty) {
+            return null
+        }
+
+        let defaultField = PermalinkService.getDefaultSortField(mode),
+            lowerProp    = rawProperty.toLowerCase(),
+            property     = null;
+
+        if (lowerProp === 'total') {
+            property = defaultField
+        } else if (Object.hasOwn(sortAliasToField, lowerProp)) {
+            property = sortAliasToField[lowerProp]
+        } else if (validSortFields.has(rawProperty)) {
+            property = rawProperty
+        } else if (yearFieldRegex.test(lowerProp)) {
+            property = lowerProp
+        } else {
+            for (let field of validSortFields) {
+                if (field.toLowerCase() === lowerProp) {
+                    property = field;
+                    break
+                }
+            }
+        }
+
+        if (!property) {
+            return null
+        }
+
+        let upperDir  = typeof rawDirection === 'string' ? rawDirection.trim().toUpperCase() : 'DESC',
+            direction = upperDir === 'ASC' ? 'ASC' : (upperDir === 'DESC' || upperDir === '' ? 'DESC' : null);
+
+        if (!direction) {
+            return null
+        }
+
+        if (property === defaultField && direction === 'DESC') {
+            return null
+        }
+
+        return {direction, property}
+    }
+
+    /**
      * @summary Produces a complete normalized Home permalink state object, mapping `q` into `bio` when `bio` is unset.
      * @param {Object} [raw={}] Partial raw state object.
      * @returns {Object}
      * @static
      */
     static normalizeState(raw={}) {
-        let bio = PermalinkService.normalizeText(raw?.bio) || PermalinkService.normalizeText(raw?.q);
+        let mode = PermalinkService.normalizeDataMode(raw?.mode),
+            bio  = PermalinkService.normalizeText(raw?.bio) || PermalinkService.normalizeText(raw?.q);
 
         return {
             bio,
             country : PermalinkService.normalizeCountry(raw?.country),
             hireable: PermalinkService.normalizeBoolean(raw?.hireable),
             login   : PermalinkService.normalizeText(raw?.login),
-            mode    : PermalinkService.normalizeDataMode(raw?.mode),
+            mode,
             name    : PermalinkService.normalizeText(raw?.name),
             noauto  : PermalinkService.normalizeBoolean(raw?.noauto),
             org     : PermalinkService.normalizeText(raw?.org),
             repo    : PermalinkService.normalizeText(raw?.repo),
+            sort    : PermalinkService.normalizeSort(raw?.sort, mode),
             sponsors: PermalinkService.normalizeBoolean(raw?.sponsors),
             user    : PermalinkService.normalizeLogin(raw?.user)
         }
@@ -251,10 +442,11 @@ class PermalinkService extends Base {
     }
 
     /**
-     * @summary Parses a full URL, hash route (`#/home?...`, `#home?...`, `/home?...`, `home?...`),
-     * or bare search query (`?user=...&country=...`) into a normalized Home permalink state.
+     * @summary Parses a Home hash route (`#/home?...`, `#home?...`, `/home?...`, `home?...`)
+     * or bare search query (`?user=...&country=...&bio=C#`) into a normalized Home permalink state.
+     * Preserves literal `#` characters inside query values such as `bio=C#`.
      * Non-Home hash routes (such as `#/compare?compare=...`) return an empty default state.
-     * @param {String|null|undefined} raw Raw URL, hash string, or query string.
+     * @param {String|null|undefined} raw Raw hash route or query string.
      * @returns {Object}
      * @static
      */
@@ -270,36 +462,18 @@ class PermalinkService extends Base {
             return PermalinkService.normalizeState()
         }
 
-        if (/^https?:\/\//i.test(value)) {
-            try {
-                let url = new URL(value);
+        if (value.startsWith('#')) {
+            let routePart = value.slice(1);
 
-                if (url.hash) {
-                    if (!PermalinkService.isHomeHash(url.hash)) {
-                        return PermalinkService.normalizeState()
-                    }
-
-                    let qIdx = url.hash.indexOf('?');
-
-                    queryPart = qIdx >= 0 ? url.hash.slice(qIdx + 1) : ''
-                } else {
-                    queryPart = url.search.startsWith('?') ? url.search.slice(1) : url.search
-                }
-            } catch {
-                return PermalinkService.normalizeState()
-            }
-        } else if (value.includes('#')) {
-            let hashPart = value.slice(value.indexOf('#'));
-
-            if (!PermalinkService.isHomeHash(hashPart)) {
+            if (!homeHashRegex.test(routePart)) {
                 return PermalinkService.normalizeState()
             }
 
-            let qIdx = hashPart.indexOf('?');
+            let qIdx = routePart.indexOf('?');
 
-            queryPart = qIdx >= 0 ? hashPart.slice(qIdx + 1) : ''
+            queryPart = qIdx >= 0 ? routePart.slice(qIdx + 1) : ''
         } else if (value.startsWith('/') || /^home(?:\?|$)/i.test(value)) {
-            if (!PermalinkService.isHomeHash(value)) {
+            if (!homeHashRegex.test(value)) {
                 return PermalinkService.normalizeState()
             }
 

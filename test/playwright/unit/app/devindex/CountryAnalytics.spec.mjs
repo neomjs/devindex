@@ -506,22 +506,23 @@ test.describe('DevIndex Country & Region Analytics', () => {
                       MainContainerController.prototype.onFilterChange.call(ctrlStub, {component: countryField, value: next})
                   }
               },
-              ctrlStub = {
+              ctrlStub = Neo.create(MainContainerController, {
+                  component          : {isConstructed: false, on() {}, un() {}},
                   firstFiltering     : false,
-                  isDestroyed        : false,
-                  syncCountryField   : MainContainerController.prototype.syncCountryField,
                   syncingCountryField: false,
-                  windowId           : 1,
-                  getReference(ref) {
-                      if (ref === 'grid') return {isLoading: false, store: contributorsStore, view: {on() {}}};
-                      if (ref === 'controls-tab-container') return {on() {}};
-                      if (ref === 'country-field') return countryField;
-                      return null
-                  }
-              };
+                  windowId           : 1
+              });
+
+        ctrlStub.getState     = () => 'total';
+        ctrlStub.getReference = ref => {
+            if (ref === 'grid') return {isLoading: false, store: contributorsStore, view: {on() {}, un() {}}};
+            if (ref === 'controls-tab-container') return {on() {}};
+            if (ref === 'country-field') return countryField;
+            return null
+        };
 
         try {
-            MainContainerController.prototype.onComponentConstructed.call(ctrlStub);
+            ctrlStub.onComponentConstructed();
             await Promise.resolve();
 
             // Active US filter wins over stale ?country=de URL param
@@ -537,6 +538,7 @@ test.describe('DevIndex Country & Region Analytics', () => {
             expect(contributorsStore.count).toBe(1)
         } finally {
             Neo.Main = previousMain;
+            ctrlStub.destroy();
             contributorsStore.destroy()
         }
     });

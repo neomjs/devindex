@@ -93,7 +93,7 @@ const samplePojos = [
 ];
 
 test.describe('DevIndex.view.home.PermalinkService', () => {
-    test('parses #home, #/home, full URLs, and ?search fallbacks with normalization, q alias, and unknown-param filtering', () => {
+    test('parses #home, #/home, /home, and ?search queries with country names, C# bio values, sort order, q alias, and unknown-value filtering', () => {
         expect(PermalinkService.isHomeHash('#/home')).toBe(true);
         expect(PermalinkService.isHomeHash('#/home?user=tobiu')).toBe(true);
         expect(PermalinkService.isHomeHash('#home?user=tobiu')).toBe(true);
@@ -101,7 +101,7 @@ test.describe('DevIndex.view.home.PermalinkService', () => {
         expect(PermalinkService.isHomeHash('#/homepage')).toBe(false);
         expect(PermalinkService.isHomeHash('#/compare?compare=a,b')).toBe(false);
 
-        const parsed = PermalinkService.parse('#home?user=@@AliceDev&country=de&hireable=1&sponsors=true&noauto=yes&mode=COMMITS&q=rust&org=neomjs&repo=neomjs/neo&utm_source=x');
+        const parsed = PermalinkService.parse('#home?user=@@AliceDev&country=Germany&hireable=1&sponsors=true&noauto=yes&mode=COMMITS&q=rust&org=neomjs&repo=neomjs/neo&sort=commits:desc&utm_source=x');
 
         expect(parsed).toEqual({
             bio     : 'rust',
@@ -113,6 +113,7 @@ test.describe('DevIndex.view.home.PermalinkService', () => {
             noauto  : true,
             org     : 'neomjs',
             repo    : 'neomjs/neo',
+            sort    : {direction: 'DESC', property: 'commitRatio'},
             sponsors: true,
             user    : 'AliceDev'
         });
@@ -120,34 +121,48 @@ test.describe('DevIndex.view.home.PermalinkService', () => {
         // Explicit bio takes precedence over q alias
         expect(PermalinkService.parse('?bio=wasm&q=rust').bio).toBe('wasm');
 
-        // Legacy ?country=DE search fallback
-        expect(PermalinkService.parse('?country=de')).toMatchObject({country: 'DE', mode: 'total', user: null});
+        // Literal '#' inside query values (e.g. C#, F#) preserves every filter cleanly
+        expect(PermalinkService.parse('?country=DE&bio=C#')).toMatchObject({bio: 'C#', country: 'DE'});
+        expect(PermalinkService.parse('/home?country=DE&bio=C#')).toMatchObject({bio: 'C#', country: 'DE'});
+        expect(PermalinkService.parse('#/home?country=DE&bio=C#')).toMatchObject({bio: 'C#', country: 'DE'});
+
+        // Country accepts ISO codes, full names, and known aliases; ignores unknown values cleanly
+        expect(PermalinkService.normalizeCountry('de')).toBe('DE');
+        expect(PermalinkService.normalizeCountry('Germany')).toBe('DE');
+        expect(PermalinkService.normalizeCountry('United States')).toBe('US');
+        expect(PermalinkService.normalizeCountry('USA')).toBe('US');
+        expect(PermalinkService.normalizeCountry('Narnia')).toBeNull();
+        expect(PermalinkService.normalizeCountry('ZZ')).toBeNull();
+        expect(PermalinkService.parse('?country=Narnia&hireable=1')).toMatchObject({country: null, hireable: true});
+
+        // Sort normalization: aliases, raw fields, year fields, invalid rejection, and default omission
+        expect(PermalinkService.normalizeSort('commits:desc', 'total')).toEqual({direction: 'DESC', property: 'commitRatio'});
+        expect(PermalinkService.normalizeSort('commitRatio:asc', 'total')).toEqual({direction: 'ASC', property: 'commitRatio'});
+        expect(PermalinkService.normalizeSort('rank:asc', 'total')).toEqual({direction: 'ASC', property: 'rank'});
+        expect(PermalinkService.normalizeSort('y2025:desc', 'total')).toEqual({direction: 'DESC', property: 'y2025'});
+        expect(PermalinkService.normalizeSort('total:desc', 'total')).toBeNull();
+        expect(PermalinkService.normalizeSort('totalContributions:desc', 'total')).toBeNull();
+        expect(PermalinkService.normalizeSort('totalCommits:desc', 'commits')).toBeNull();
+        expect(PermalinkService.normalizeSort('total:asc', 'total')).toEqual({direction: 'ASC', property: 'totalContributions'});
+        expect(PermalinkService.normalizeSort('nonexistent:desc', 'total')).toBeNull();
+        expect(PermalinkService.normalizeSort('commits:sideways', 'total')).toBeNull();
 
         // Non-home hashes return clean defaults without leaking Compare params
-        expect(PermalinkService.parse('#/compare?compare=tobiu,torvalds&country=DE')).toEqual(PermalinkService.normalizeState());
-        expect(PermalinkService.parse('https://neomjs.com/devindex/?country=DE#/compare?compare=tobiu')).toEqual(PermalinkService.normalizeState());
-
-        // Full URL with home hash reads hash query; full URL without hash reads search query
-        expect(PermalinkService.parse('https://neomjs.com/devindex/?country=US#/home?country=DE&user=tobiu')).toMatchObject({
-            country: 'DE',
-            user   : 'tobiu'
-        });
-        expect(PermalinkService.parse('https://neomjs.com/devindex/?user=tobiu&country=de')).toMatchObject({
-            country: 'DE',
-            user   : 'tobiu'
-        })
+        expect(PermalinkService.parse('#/compare?compare=tobiu,torvalds&country=DE')).toEqual(PermalinkService.normalizeState())
     });
 
-    test('serializes canonical routes deterministically, omits defaults/empties, and strips stale search in buildShareUrl', () => {
+    test('serializes canonical routes deterministically including non-default sort, omits defaults/empties, and strips stale search in buildShareUrl', () => {
         expect(PermalinkService.formatHomeRoute({})).toBe('/home');
         expect(PermalinkService.formatHomeRoute({country: '  ', hireable: false, mode: 'total', sponsors: '0'})).toBe('/home');
         expect(PermalinkService.formatHomeRoute({mode: 'invalid'})).toBe('/home');
+        expect(PermalinkService.formatHomeRoute({sort: 'total:desc'})).toBe('/home');
         expect(PermalinkService.hasActiveState({mode: 'total'})).toBe(false);
         expect(PermalinkService.hasActiveState({sponsors: true})).toBe(true);
+        expect(PermalinkService.hasActiveState({sort: 'commits:desc'})).toBe(true);
 
         const route = PermalinkService.formatHomeRoute({
-            bio     : 'rust',
-            country : 'de',
+            bio     : 'C#',
+            country : 'Germany',
             hireable: true,
             login   : 'alice',
             mode    : 'commits',
@@ -155,15 +170,16 @@ test.describe('DevIndex.view.home.PermalinkService', () => {
             noauto  : true,
             org     : 'neomjs',
             repo    : 'neomjs/neo',
+            sort    : {direction: 'DESC', property: 'commitRatio'},
             sponsors: true,
             user    : '@AliceDev'
         });
 
-        expect(route).toBe('/home?user=AliceDev&country=DE&hireable=1&sponsors=1&login=alice&name=Alice&bio=rust&org=neomjs&repo=neomjs%2Fneo&noauto=1&mode=commits');
+        expect(route).toBe('/home?user=AliceDev&country=DE&hireable=1&sponsors=1&login=alice&name=Alice&bio=C%23&org=neomjs&repo=neomjs%2Fneo&noauto=1&mode=commits&sort=commits%3Adesc');
 
         // Round-trip parse matches normalized state identically
         expect(PermalinkService.parse(`#${route}`)).toEqual(PermalinkService.normalizeState({
-            bio     : 'rust',
+            bio     : 'C#',
             country : 'DE',
             hireable: true,
             login   : 'alice',
@@ -172,12 +188,10 @@ test.describe('DevIndex.view.home.PermalinkService', () => {
             noauto  : true,
             org     : 'neomjs',
             repo    : 'neomjs/neo',
+            sort    : {direction: 'DESC', property: 'commitRatio'},
             sponsors: true,
             user    : 'AliceDev'
         }));
-
-        expect(PermalinkService.formatProfileRoute('@tobiu')).toBe('/home?user=tobiu');
-        expect(PermalinkService.formatProfileRoute('')).toBe('/home');
 
         // buildShareUrl strips stale page ?search so shared links have one clean address
         expect(PermalinkService.buildShareUrl({
@@ -187,8 +201,8 @@ test.describe('DevIndex.view.home.PermalinkService', () => {
 
         expect(PermalinkService.buildShareUrl({
             baseUrl: 'http://localhost:8090/apps/devindex/?user=old#/home',
-            state  : {country: 'de', hireable: true, sponsors: true}
-        })).toBe('http://localhost:8090/apps/devindex/#/home?country=DE&hireable=1&sponsors=1')
+            state  : {country: 'de', hireable: true, sort: 'commits:desc', sponsors: true}
+        })).toBe('http://localhost:8090/apps/devindex/#/home?country=DE&hireable=1&sponsors=1&sort=commits%3Adesc')
     })
 });
 
@@ -318,6 +332,7 @@ test.describe('DevIndex.view.ViewportController Home permalink routing & boot fa
                   setState                   : (key, value) => state[key] = value,
                   setTheme                   : ViewportController.prototype.setTheme,
                   syncCompareRoute           : ViewportController.prototype.syncCompareRoute,
+                  syncHeaderActiveButton     : () => {},
                   syncHomeRoute              : ViewportController.prototype.syncHomeRoute,
                   timeout                    : async () => {},
                   windowId
@@ -370,16 +385,23 @@ test.describe('DevIndex.view.ViewportController Home permalink routing & boot fa
             expect(applied).toHaveLength(1);
             expect(controller.pendingSelfHomeRoutes).toEqual([]);
 
-            // Subsequent external navigation (e.g. browser Back) applies normally
+            // Subsequent external navigation (e.g. browser Back to another query) applies normally
             controller.onHomeRoute({}, {hashString: '/home?country=US'});
             expect(applied).toHaveLength(2);
-            expect(applied[1]).toMatchObject({country: 'US'})
+            expect(applied[1]).toMatchObject({country: 'US'});
+
+            // Browser Back from /home?country=US to plain /home resets Home state instead of calling syncFromActiveStore()
+            const syncedBeforeBack = homeCtrl.syncedCount;
+            controller.onHomeRoute({}, {hashString: '/home'}, {hashString: '/home?country=US'});
+            expect(applied).toHaveLength(3);
+            expect(applied[2]).toEqual(PermalinkService.normalizeState());
+            expect(homeCtrl.syncedCount).toBe(syncedBeforeBack)
         } finally {
             main.setRoute = previousSet
         }
     });
 
-    test('imports ?user= and ?country= boot search ONLY when no hash is present, keeping single-address reload invariant', () => {
+    test('imports ?user= and ?country= boot search both without hash and with legacy ?country=de#/home, while hash query wins', () => {
         const addon           = Neo.ns('Neo.main.addon', true),
               main            = Neo.ns('Neo.Main', true),
               previousStorage = addon.LocalStorage,
@@ -415,16 +437,47 @@ test.describe('DevIndex.view.ViewportController Home permalink routing & boot fa
                     value   : '/home?user=AliceDev&country=DE',
                     windowId
                 }]);
-                expect(controller.consumePendingHomePermalink()?.state).toMatchObject({
+                expect(controller.consumePendingHomePermalink()).toMatchObject({
                     country: 'DE',
                     user   : 'AliceDev'
                 });
                 expect(controller.consumePendingHomePermalink()).toBeNull()
             }
 
-            // 2. Hash present (?country=DE#/home) -> boot search NEVER overrides existing hash
+            // 2. Legacy search + bare #/home (?country=de#/home) -> preserves search filter and canonicalizes to #/home?country=DE
             {
-                const windowId = 'devindex-permalink-boot-hash-wins',
+                const windowId = 'devindex-permalink-boot-legacy-search-home-hash',
+                      {applied, controller, routes} = createViewportStub(windowId);
+
+                main.setRoute = payload => routes.push(payload);
+                Neo.windowConfigs = {[windowId]: {
+                    prefersDarkTheme: true,
+                    themes          : ['neo-theme-neo-dark', 'neo-theme-neo-light'],
+                    url             : {
+                        base  : 'http://localhost:8090/apps/devindex/',
+                        href  : 'http://localhost:8090/apps/devindex/?country=de#/home',
+                        search: '?country=de'
+                    }
+                }};
+
+                ViewportController.prototype.onComponentConstructed.call(controller);
+
+                expect(routes).toEqual([{
+                    replace : true,
+                    value   : '/home?country=DE',
+                    windowId
+                }]);
+
+                // Initial /home route dispatch consumes and applies pendingHomePermalink instead of wiping it
+                controller.onHomeRoute({}, {hashString: '/home'});
+                expect(applied).toHaveLength(1);
+                expect(applied[0]).toMatchObject({country: 'DE'});
+                expect(controller.consumePendingHomePermalink()).toBeNull()
+            }
+
+            // 3. Hash already carries its own query (?country=DE#/home?country=FR) -> hash query wins over search
+            {
+                const windowId = 'devindex-permalink-boot-hash-query-wins',
                       {controller, routes} = createViewportStub(windowId);
 
                 main.setRoute = payload => routes.push(payload);
@@ -433,14 +486,13 @@ test.describe('DevIndex.view.ViewportController Home permalink routing & boot fa
                     themes          : ['neo-theme-neo-dark', 'neo-theme-neo-light'],
                     url             : {
                         base  : 'http://localhost:8090/apps/devindex/',
-                        href  : 'http://localhost:8090/apps/devindex/?country=DE&user=AliceDev#/home',
-                        search: '?country=DE&user=AliceDev'
+                        href  : 'http://localhost:8090/apps/devindex/?country=DE#/home?country=FR',
+                        search: '?country=DE'
                     }
                 }};
 
                 ViewportController.prototype.onComponentConstructed.call(controller);
 
-                expect(controller.defaultHash).toBe('/home');
                 expect(routes).toEqual([]);
                 expect(controller.consumePendingHomePermalink()).toBeNull()
             }
@@ -451,7 +503,7 @@ test.describe('DevIndex.view.ViewportController Home permalink routing & boot fa
         }
     });
 
-    test('setControlsExpanded synchronizes toggle button ARIA state, drawer class, and grid wrapper margin idempotently', async () => {
+    test('setControlsExpanded synchronizes toggle button ARIA state, drawer class, and ignores stale open timeout after rapid double-click', async () => {
         const {controller, controls, gridWrap, toggleBtn} = createViewportStub('devindex-controls-expand');
 
         await controller.setControlsExpanded(true);
@@ -467,6 +519,23 @@ test.describe('DevIndex.view.ViewportController Home permalink routing & boot fa
         await controller.setControlsExpanded(false);
         expect(toggleBtn.expanded).toBe(false);
         expect(toggleBtn.aria['aria-expanded']).toBe('false');
+        expect(controls.cls).not.toContain('neo-expanded');
+        expect(gridWrap.cls).not.toContain('neo-extend-margin-right');
+
+        // Rapid double-click within 250ms: open starts timer, close completes immediately, stale open timer must NOT re-add margin
+        let releaseOpenTimer;
+        controller.timeout = ms => ms > 0 ? new Promise(resolve => { releaseOpenTimer = resolve }) : Promise.resolve();
+
+        const openPromise = controller.setControlsExpanded(true);
+        await controller.setControlsExpanded(false);
+
+        expect(controls.cls).not.toContain('neo-expanded');
+        expect(gridWrap.cls).not.toContain('neo-extend-margin-right');
+
+        releaseOpenTimer();
+        await openPromise;
+
+        expect(toggleBtn.expanded).toBe(false);
         expect(controls.cls).not.toContain('neo-expanded');
         expect(gridWrap.cls).not.toContain('neo-extend-margin-right')
     })
@@ -653,7 +722,10 @@ test.describe('DevIndex.view.home.MainContainerController permalink hydration, s
                 mounted          : true,
                 getRecordId      : record => record.login,
                 on() {},
-                rowSelectionModel: {selectRow: id => selectedRows.push(id)},
+                rowSelectionModel: {
+                    deselectAllRows: () => {},
+                    selectRow      : id => selectedRows.push(id)
+                },
                 scrollToOffset   : offset => scrolledTo.push(offset),
                 un() {}
             }
@@ -681,6 +753,7 @@ test.describe('DevIndex.view.home.MainContainerController permalink hydration, s
         store.on({
             filter: controller.onContributorsStoreFilter,
             load  : controller.onContributorsStoreLoad,
+            sort  : controller.onContributorsStoreSort,
             scope : controller
         });
 
@@ -762,20 +835,44 @@ test.describe('DevIndex.view.home.MainContainerController permalink hydration, s
             expect(h.profile.currentRecord).toBeNull();
             expect(h.expandedCalls).toEqual([]);
 
-            // 2. Chunk 2 arrives containing AliceDev -> immediately selects, scrolls, expands drawer, switches to Profile tab
+            // 2. Chunk 2 arrives containing AliceDev while still streaming -> scrolls immediately AND schedules settled re-scroll
             h.store.add([samplePojos[0]]);
             await Promise.resolve();
 
             expect(h.profile.currentRecord?.login).toBe('AliceDev');
             expect(h.selectedRows).toEqual(['AliceDev']);
-            expect(h.scrolledTo.length).toBeGreaterThanOrEqual(1);
+            expect(h.scrolledTo).toHaveLength(1);
             expect(h.tabs.activeIndex).toBe(1);
             expect(h.expandedCalls).toEqual([true]);
             expect(notice.hidden).toBe(true);
-            // Canonical login casing synced to URL
             expect(h.syncedRoutes.at(-1)?.route).toBe('/home?user=AliceDev');
 
+            // 2b. Final chunk settles stream -> re-scrolls once to updated full-height offset unless user scrolled manually
+            h.store.add([samplePojos[1]]);
+            h.store.isStreaming = false;
+            h.store.fire('load', {isLoading: false, items: h.store.items});
+            await Promise.resolve();
+            expect(h.scrolledTo).toHaveLength(2);
+
+            // 2c. Manual user scroll during streaming cancels the post-stream re-scroll
+            h.store.isStreaming = true;
+            h.controller.applyPermalinkState(PermalinkService.parse('#/home?user=bot_like_dev'));
+            await Promise.resolve();
+            const countAfterInitialScroll = h.scrolledTo.length;
+
+            h.controller.programmaticScrollUntil = 0;
+            h.controller.onGridIsScrollingChange({value: true});
+            h.store.isStreaming = false;
+            h.store.fire('load', {isLoading: false, items: h.store.items});
+            await Promise.resolve();
+            expect(h.scrolledTo).toHaveLength(countAfterInitialScroll);
+
+            // 2d. Clicking a row writes ?user=<login> to URL
+            h.controller.onGridSelect({record: {login: 'carol_us'}});
+            expect(h.syncedRoutes.at(-1)?.route).toBe('/home?user=carol_us');
+
             // 3. Unknown user while still streaming does NOT show notice prematurely
+            h.store.isStreaming = true;
             h.controller.applyPermalinkState(PermalinkService.parse('#/home?user=not_in_index_xyz'));
             expect(notice.hidden).toBe(true);
 
@@ -792,7 +889,7 @@ test.describe('DevIndex.view.home.MainContainerController permalink hydration, s
         }
     });
 
-    test('Copy View Link copies canonical active-filters URL and announces accessible Copied! feedback', async () => {
+    test('Copy View Link copies canonical active-filters and sort URL and announces accessible Copied! feedback', async () => {
         const domAccess       = Neo.ns('Neo.main.DomAccess', true),
               prevWrite       = domAccess.writeClipboardText,
               prevConfigs     = Neo.windowConfigs,
@@ -808,7 +905,22 @@ test.describe('DevIndex.view.home.MainContainerController permalink hydration, s
                 return true
             };
 
-            h.controller.applyPermalinkState({country: 'DE', hireable: true, mode: 'public', sponsors: true});
+            h.controller.applyPermalinkState({
+                country : 'DE',
+                hireable: true,
+                mode    : 'public',
+                sort    : 'commits:desc',
+                sponsors: true
+            });
+
+            expect(h.store.sorters[0].property).toBe('commitRatio');
+            expect(h.store.sorters[0].direction).toBe('DESC');
+
+            // User-triggered sort updates the Home URL route
+            h.store.sort({direction: 'ASC', property: 'rank'});
+            expect(h.syncedRoutes.at(-1)?.route).toBe('/home?country=DE&hireable=1&sponsors=1&mode=public&sort=rank%3Aasc');
+
+            h.store.sort({direction: 'DESC', property: 'commitRatio'});
 
             const copyBtn = h.controls.getReference('copy-view-link-button'),
                   status  = h.controls.getReference('controls-copy-status');
@@ -824,7 +936,7 @@ test.describe('DevIndex.view.home.MainContainerController permalink hydration, s
             await Promise.resolve();
 
             expect(clipboardWrites).toEqual([{
-                text    : 'https://neomjs.com/devindex/#/home?country=DE&hireable=1&sponsors=1&mode=public',
+                text    : 'https://neomjs.com/devindex/#/home?country=DE&hireable=1&sponsors=1&mode=public&sort=commits%3Adesc',
                 windowId: 1
             }]);
             expect(copyBtn.text).toBe('Copied!');

@@ -67,12 +67,83 @@ class ViewportController extends Controller {
     }
 
     /**
+     * @summary Extracts the initial route hash from `config.hash` or `config.url.href` (`Manager` never populates `url.hash`).
+     * @param {Object} config Resolved window or global `Neo.config`.
+     * @returns {String} Normalized hash string starting with `#`, or `''` when no hash is present.
+     * @protected
+     * @static
+     */
+    static getBootHash(config) {
+        let hashString = config?.hash?.hashString;
+
+        if (hashString) {
+            return hashString.startsWith('#') ? hashString : `#${hashString}`
+        }
+
+        let href = config?.url?.href;
+
+        if (href) {
+            try {
+                return new URL(href, config.url.base || undefined).hash || ''
+            } catch {
+                let hashIdx = href.indexOf('#');
+
+                return hashIdx >= 0 && hashIdx < href.length - 1 ? href.slice(hashIdx) : ''
+            }
+        }
+
+        return ''
+    }
+
+    /**
+     * @summary Extracts the boot query string from `config.url.search` or `config.url.href`.
+     * @param {Object} config Resolved window or global `Neo.config`.
+     * @returns {String}
+     * @protected
+     * @static
+     */
+    static getBootSearch(config) {
+        if (config?.url?.search) {
+            return config.url.search
+        }
+
+        let href = config?.url?.href;
+
+        if (href) {
+            try {
+                return new URL(href, config.url.base || undefined).search || ''
+            } catch {
+                return ''
+            }
+        }
+
+        return ''
+    }
+
+    /**
+     * @summary Resolves a `main-content` card's index by component reference (both before and after lazy load).
+     * @param {String} reference Card item reference name.
+     * @returns {Number}
+     * @protected
+     */
+    getCardIndex(reference) {
+        let mainCard = this.getReference?.('main-content'),
+            items    = mainCard?.items || [],
+            target   = this.getReference?.(reference),
+            index    = target ? items.indexOf(target) : -1;
+
+        return index >= 0 ? index : items.findIndex(item => item?.reference === reference)
+    }
+
+    /**
      * @summary Returns `true` while the lazy-loaded Compare card is the active viewport card.
      * @returns {Boolean}
      * @protected
      */
     isCompareViewActive() {
-        return this.getReference?.('main-content')?.layout?.activeIndex === 4
+        let index = this.getCardIndex('compare-view');
+
+        return index >= 0 && this.getReference?.('main-content')?.layout?.activeIndex === index
     }
 
     /**
@@ -94,13 +165,7 @@ class ViewportController extends Controller {
      * @summary Clears all selected comparison logins and strips the `?compare=` query if the Compare view is active.
      */
     onClearCompare() {
-        let me = this;
-
-        me.setState('compareLogins', []);
-
-        if (me.isCompareViewActive?.()) {
-            me.syncCompareRoute([], true)
-        }
+        this.setCompareLogins([])
     }
 
     /**
@@ -111,17 +176,22 @@ class ViewportController extends Controller {
      * @param {Object} oldValue Previous hash history entry.
      */
     onCompareRoute(params, value, oldValue) {
-        let me         = this,
-            hashString = value?.hashString || '',
-            current    = me.getState?.('compareLogins') || [],
-            toggleBtn  = me.getReference('controls-toggle-button'),
-            mainCard   = me.getReference('main-content');
+        let me           = this,
+            hashString   = value?.hashString || '',
+            current      = me.getState?.('compareLogins') || [],
+            toggleBtn    = me.getReference('controls-toggle-button'),
+            mainCard     = me.getReference('main-content'),
+            compareIndex = me.getCardIndex('compare-view');
 
         if (hashString.includes('compare=')) {
             let routeLogins = CompareService.parseCompareParam(hashString);
 
             if (routeLogins.join(',').toLowerCase() !== current.join(',').toLowerCase()) {
                 me.setState?.('compareLogins', routeLogins)
+            }
+        } else if (oldValue?.hashString?.includes('compare=')) {
+            if (current.length > 0) {
+                me.setState?.('compareLogins', [])
             }
         } else if (current.length > 0 && !hashString.includes('?')) {
             me.syncCompareRoute?.(current, true)
@@ -133,8 +203,8 @@ class ViewportController extends Controller {
             toggleBtn.disabled = true
         }
 
-        if (mainCard?.layout) {
-            mainCard.layout.activeIndex = 4
+        if (mainCard?.layout && compareIndex >= 0) {
+            mainCard.layout.activeIndex = compareIndex
         }
 
         me.syncHeaderActiveButton?.('compare-button')
@@ -142,34 +212,36 @@ class ViewportController extends Controller {
 
     /**
      * @summary Syncs the viewport and theme toggle with the App worker's resolved start theme without writing back to
-     * storage, hydrates any boot `?compare=` selection, and restores saved visual preferences.
+     * storage, imports `?compare=` into the hash route once on boot only when no hash is present, and restores saved
+     * visual preferences.
      */
     onComponentConstructed() {
         super.onComponentConstructed();
 
-        let me               = this,
-            config           = Neo.windowConfigs?.[me.windowId] || Neo.config,
-            startTheme       = me.component.getTheme?.() || getStartTheme(config),
-            rawHash          = config?.url?.hash || '',
-            rawSearch        = config?.url?.search || '',
-            hasCompareInHash = rawHash.includes('compare='),
-            isCompareHash    = /^#?\/compare\b/i.test(rawHash),
-            initialLogins    = hasCompareInHash
-                ? CompareService.parseCompareParam(rawHash)
-                : (isCompareHash ? [] : CompareService.parseCompareParam(rawSearch));
+        let me         = this,
+            config     = Neo.windowConfigs?.[me.windowId] || Neo.config,
+            startTheme = me.component.getTheme?.() || getStartTheme(config),
+            rawHash    = ViewportController.getBootHash(config);
 
         if (startTheme) {
             me.setTheme(startTheme, false)
         }
 
-        if (initialLogins.length > 0) {
-            me.setState('compareLogins', initialLogins);
+        if (rawHash) {
+            if (/^#?\/compare\b/i.test(rawHash) && rawHash.includes('compare=')) {
+                let hashLogins = CompareService.parseCompareParam(rawHash);
 
-            if (!rawHash) {
-                let route = CompareService.formatCompareRoute(initialLogins);
+                if (hashLogins.length > 0) {
+                    me.setState('compareLogins', hashLogins)
+                }
+            }
+        } else {
+            let searchLogins = CompareService.parseCompareParam(ViewportController.getBootSearch(config));
 
-                me.defaultHash = route;
-                me.syncCompareRoute?.(initialLogins, true)
+            if (searchLogins.length > 0) {
+                me.setState('compareLogins', searchLogins);
+                me.defaultHash = CompareService.formatCompareRoute(searchLogins);
+                me.syncCompareRoute?.(searchLogins, true)
             }
         }
 
@@ -339,7 +411,25 @@ class ViewportController extends Controller {
     }
 
     /**
-     * @param {String}  theme              Target Neo theme name.
+     * @summary Replaces the active comparison login list and syncs the URL hash when `/compare` is active.
+     * @param {String[]} logins Normalized list of compared GitHub logins.
+     * @returns {String[]}
+     */
+    setCompareLogins(logins) {
+        let me   = this,
+            next = CompareService.parseCompareParam(Array.isArray(logins) ? logins.join(',') : '');
+
+        me.setState('compareLogins', next);
+
+        if (me.isCompareViewActive?.()) {
+            me.syncCompareRoute(next, true)
+        }
+
+        return next
+    }
+
+    /**
+     * @param {String}  theme                Target Neo theme name.
      * @param {Boolean} [updateStorage=true] Whether to persist the selection to LocalStorage.
      */
     setTheme(theme, updateStorage=true) {

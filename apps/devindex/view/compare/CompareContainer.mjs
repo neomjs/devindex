@@ -3,16 +3,19 @@ import Button                    from '../../../../node_modules/neo.mjs/src/butt
 import CompareController         from './CompareController.mjs';
 import CompareService            from './CompareService.mjs';
 import Container                 from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import Heuristics                from '../home/component/Heuristics.mjs';
+import NeoArray                  from '../../../../node_modules/neo.mjs/src/util/Array.mjs';
 import TextField                 from '../../../../node_modules/neo.mjs/src/form/field/Text.mjs';
 
 /**
  * @summary Head-to-head multi-developer career comparison view for 2 to 5 DevIndex contributors.
  *
- * Binds to the shared `contributors` store and `compareLogins` state on `ViewportStateProvider`,
- * rendering an aligned shared-calendar-year SVG contribution timeline (`y` total, `puy` public,
- * `cy` commits, `py` private) alongside side-by-side developer cards with global rank, lifetime
- * contributions, peak year, active span, commit/private ratios, followers, top repo, and
- * {@link DevIndex.view.home.component.Heuristics} scores.
+ * Binds to the shared `contributors` store, `compareLogins`, and responsive `size` state on
+ * `ViewportStateProvider`. Resolves contributors in O(1) via `store.get(login)`, renders a
+ * breakpoint-responsive aligned SVG contribution timeline (`y` total, `puy` public, `cy` commits,
+ * `py` private), prunes unknown logins from selection and URL hash once streaming settles, and
+ * reconciles side-by-side developer cards incrementally to preserve keyboard focus.
+ *
  * @class DevIndex.view.compare.CompareContainer
  * @extends Neo.container.Base
  */
@@ -46,7 +49,8 @@ class CompareContainer extends Container {
          */
         bind: {
             compareLogins: data => data.compareLogins,
-            store        : 'stores.contributors'
+            store        : 'stores.contributors',
+            viewportSize : data => data.size
         },
         /**
          * Customization hook merged into the side-by-side developer cards container.
@@ -167,7 +171,7 @@ class CompareContainer extends Container {
                         module   : Button,
                         ariaLabel: 'Clear comparison',
                         cls      : ['compare-clear-button'],
-                        handler  : 'onClearCompare',
+                        handler  : 'onClearCompareClick',
                         reference: 'compare-clear-button',
                         text     : 'Clear',
                         ui       : 'ghost'
@@ -258,21 +262,39 @@ class CompareContainer extends Container {
          * @member {Neo.data.Store|null} store_=null
          * @reactive
          */
-        store_: null
+        store_: null,
+        /**
+         * Responsive viewport size token (`'x-small'`, `'small'`, `'medium'`, or `'large'`) bound from `ViewportStateProvider`.
+         * @member {String|null} viewportSize_=null
+         * @reactive
+         */
+        viewportSize_: null
     }
 
     /**
-     * @summary Tracks whether the bound `Contributors` store has completed loading `users.jsonl`.
+     * Unknown logins pruned from the active selection once streaming finished, retained for notice display.
+     * @member {String[]} droppedLogins=[]
+     * @protected
+     */
+    droppedLogins = []
+    /**
+     * Tracks whether the bound `Contributors` store has completed loading `users.jsonl`.
      * @member {Boolean} isStoreLoaded=false
      * @protected
      */
     isStoreLoaded = false
     /**
-     * @summary Cached key of the last rendered comparison state to skip redundant card rebuilds during streaming chunks.
+     * Cached key of the last rendered comparison state to skip redundant updates during streaming chunks.
      * @member {String|null} lastRenderSignature=null
      * @protected
      */
     lastRenderSignature = null
+    /**
+     * Deferred focus target captured when removing a card so keyboard focus moves to an adjacent control.
+     * @member {{index: Number, modality: String}|null} pendingFocusAfterRemove=null
+     * @protected
+     */
+    pendingFocusAfterRemove = null
 
     /**
      * @summary Re-renders the comparison whenever the compared login list changes.
@@ -337,16 +359,27 @@ class CompareContainer extends Container {
     }
 
     /**
-     * @summary Builds the pure-VDOM SVG chart and interactive legend for the aligned timeline.
-     * @param {Object[]} summaries Normalized developer summaries.
+     * @summary Redraws the responsive SVG timeline when the viewport size breakpoint changes.
+     * @param {String|null} value    Updated viewport size token.
+     * @param {String|null} oldValue Previous viewport size token.
+     * @protected
+     */
+    afterSetViewportSize(value, oldValue) {
+        if (oldValue !== undefined && value !== oldValue) {
+            this.renderComparison()
+        }
+    }
+
+    /**
+     * @summary Builds the pure-VDOM SVG chart and legend from a precomputed responsive `timeline`.
+     * @param {Object} timeline Aligned timeline geometry from {@link CompareService#buildAlignedTimeline}.
      * @returns {Object[]}
      * @protected
      */
-    buildChartChildren(summaries) {
-        let me       = this,
-            metric   = me.metricMode || 'total',
-            timeline = CompareService.buildAlignedTimeline(summaries, metric),
-            {chartHeight, chartWidth, padBottom, padLeft, padRight, padTop, plotHeight, series, xTicks, yTicks, years} = timeline,
+    buildChartChildren(timeline) {
+        let me          = this,
+            metric      = me.metricMode || 'total',
+            {chartHeight, chartWidth, padLeft, padRight, series, xTicks, yTicks, years} = timeline,
             metricLabel = CompareContainer.metricOptions.find(opt => opt.value === metric)?.label || 'Total',
             svgChildren = [];
 
@@ -361,13 +394,13 @@ class CompareContainer extends Container {
                 y2 : tick.y
             });
             svgChildren.push({
-                tag            : 'text',
-                cls            : ['compare-axis-label', 'compare-y-label'],
-                'text-anchor'  : 'end',
+                tag                : 'text',
+                cls                : ['compare-axis-label', 'compare-y-label'],
                 'dominant-baseline': 'middle',
-                text           : tick.label,
-                x              : padLeft - 8,
-                y              : tick.y
+                'text-anchor'      : 'end',
+                text               : tick.label,
+                x                  : padLeft - 8,
+                y                  : tick.y
             })
         });
 
@@ -379,7 +412,7 @@ class CompareContainer extends Container {
                 'text-anchor': 'middle',
                 text         : String(tick.year),
                 x            : tick.x,
-                y            : chartHeight - 10
+                y            : chartHeight - 8
             })
         });
 
@@ -387,10 +420,10 @@ class CompareContainer extends Container {
         series.forEach((s, idx) => {
             if (s.pathD && s.points.length > 1) {
                 svgChildren.push({
-                    tag  : 'path',
-                    cls  : ['compare-series-line', `compare-series-${idx + 1}`],
-                    d    : s.pathD,
-                    fill : 'none'
+                    tag : 'path',
+                    cls : ['compare-series-line', `compare-series-${idx + 1}`],
+                    d   : s.pathD,
+                    fill: 'none'
                 })
             }
 
@@ -431,87 +464,35 @@ class CompareContainer extends Container {
                 cn : legendItems
             }]
         }, {
-            tag    : 'svg',
-            cls    : ['compare-chart-svg'],
-            ns     : 'http://www.w3.org/2000/svg',
-            role   : 'img',
-            viewBox: `0 0 ${chartWidth} ${chartHeight}`,
+            tag         : 'svg',
+            cls         : ['compare-chart-svg'],
+            ns          : 'http://www.w3.org/2000/svg',
+            role        : 'img',
+            viewBox     : `0 0 ${chartWidth} ${chartHeight}`,
             'aria-label': `Aligned yearly ${metricLabel.toLowerCase()} contributions from ${years[0]} to ${years[years.length - 1]}`,
-            cn     : svgChildren
+            cn          : svgChildren
         }]
     }
 
     /**
-     * @summary Builds one side-by-side developer card config for `CompareContainer#cards-grid`.
-     * @param {Object} data         Developer card rendering parameters.
-     * @param {Number} data.index   Zero-based series index (0..4) selecting the color token.
-     * @param {Object} data.leaders Best metric values across the active comparison set.
-     * @param {Object} data.summary Normalized developer summary from {@link CompareService#extractContributorSummary}.
+     * @summary Builds one side-by-side developer card config for `CompareContainer#cards-grid` directly
+     * from a hydrated `DevIndex.model.Contributor` record.
+     * @param {Object}                     data         Developer card rendering parameters.
+     * @param {Number}                     data.index   Zero-based series index (0..4) selecting the color token.
+     * @param {Object}                     data.leaders Best metric values across the active comparison set.
+     * @param {DevIndex.model.Contributor} data.record  Hydrated contributor record from `store.get(login)`.
      * @returns {Object}
      * @protected
      */
-    buildDeveloperCard({index, leaders, summary}) {
-        let fmt       = n => Number(n || 0).toLocaleString('en-US'),
-            isLeader  = (key, val) => leaders[key] !== undefined && leaders[key] !== null && val === leaders[key] && val > 0,
-            h         = summary.heuristics,
-            hReadout  = h ? `v:${Math.round(h.v || 0)} · a:${Number(h.a || 0).toFixed(1)}× · c:${Math.round(h.c || 0)}y` : '—',
-            badgeVdom = summary.heuristicBadges.length
-                ? summary.heuristicBadges.map(badge => ({
-                    tag  : 'span',
-                    cls  : ['compare-heuristic-pill', badge.cls],
-                    text : `${badge.icon} ${badge.label}`,
-                    title: badge.title
-                }))
-                : [{tag: 'span', cls: ['compare-metric-muted'], text: 'No heuristic flags'}];
-
-        let rows = [
-            {
-                label : 'Global Rank',
-                leader: isLeader('rank', summary.rank),
-                value : summary.rank ? `#${fmt(summary.rank)}` : '—'
-            },
-            {
-                label : 'Lifetime Total',
-                leader: isLeader('totalContributions', summary.totalContributions),
-                value : fmt(summary.totalContributions)
-            },
-            {
-                label : 'Peak Year',
-                leader: isLeader('peakContributions', summary.peakContributions),
-                value : summary.peakYear ? `${summary.peakYear} (${fmt(summary.peakContributions)})` : '—'
-            },
-            {
-                label : 'Active Span',
-                leader: isLeader('activeYears', summary.activeYears),
-                value : `${summary.activeSpan} (${summary.activeYears}y)`
-            },
-            {
-                label : 'Commit Ratio',
-                leader: isLeader('commitRatio', summary.commitRatio),
-                value : `${summary.commitRatio.toFixed(1)}%`
-            },
-            {
-                label : 'Private Share',
-                leader: false,
-                value : `${summary.privateRatio.toFixed(1)}%`
-            },
-            {
-                label : 'Followers',
-                leader: isLeader('followers', summary.followers),
-                value : fmt(summary.followers)
-            },
-            {
-                label : 'Top Repo',
-                leader: false,
-                value : summary.topRepoName ? `${summary.topRepoName} (${fmt(summary.topRepoCount)})` : '—'
-            }
-        ];
+    buildDeveloperCard({index, leaders, record}) {
+        let me = this;
 
         return {
-            ntype : 'container',
-            cls   : ['compare-dev-card', `compare-series-${index + 1}`],
-            layout: {ntype: 'vbox', align: 'stretch'},
-            items : [{
+            ntype       : 'container',
+            cls         : ['compare-dev-card', `compare-series-${index + 1}`],
+            compareLogin: record.login,
+            layout      : {ntype: 'vbox', align: 'stretch'},
+            items       : [{
                 ntype : 'container',
                 cls   : ['compare-dev-card-head'],
                 flex  : 'none',
@@ -523,35 +504,36 @@ class CompareContainer extends Container {
                     vdom : {
                         cn: [{
                             tag: 'img',
-                            alt: summary.login,
+                            alt: record.login,
                             cls: ['compare-dev-avatar'],
-                            src: CompareService.formatAvatarUrl(summary.avatarUrl, 96)
+                            src: CompareService.formatAvatarUrl(record.avatarUrl, 96)
                         }, {
                             tag: 'div',
                             cls: ['compare-dev-names'],
                             cn : [{
                                 tag : 'div',
                                 cls : ['compare-dev-name'],
-                                text: summary.name || summary.login
+                                text: record.name || record.login
                             }, {
                                 tag   : 'a',
                                 cls   : ['compare-dev-login'],
-                                href  : `https://github.com/${encodeURIComponent(summary.login)}`,
+                                href  : `https://github.com/${encodeURIComponent(record.login)}`,
                                 rel   : 'noopener noreferrer',
                                 target: '_blank',
-                                text  : `@${summary.login}${summary.countryCode ? ` · ${summary.countryCode}` : ''}`
+                                text  : `@${record.login}${record.countryCode ? ` · ${record.countryCode}` : ''}`
                             }]
                         }]
                     }
                 }, {
-                    module      : Button,
-                    ariaLabel   : `Remove @${summary.login} from comparison`,
-                    cls         : ['compare-dev-remove'],
-                    compareLogin: summary.login,
-                    flex        : 'none',
-                    handler     : 'onRemoveCompareChip',
-                    iconCls     : 'fa-solid fa-xmark',
-                    ui          : 'ghost'
+                    module               : Button,
+                    ariaLabel            : `Remove @${record.login} from comparison`,
+                    cls                  : ['compare-dev-remove'],
+                    compareLogin         : record.login,
+                    flex                 : 'none',
+                    handler              : 'onRemoveCompareCard',
+                    iconCls              : 'fa-solid fa-xmark',
+                    isCompareRemoveButton: true,
+                    ui                   : 'ghost'
                 }]
             }, {
                 ntype: 'component',
@@ -559,32 +541,119 @@ class CompareContainer extends Container {
                 flex : 'none',
                 vdom : {
                     tag: 'dl',
-                    cn : rows.map(row => ({
-                        tag: 'div',
-                        cls: row.leader ? ['compare-metric-row', 'is-leader'] : ['compare-metric-row'],
-                        cn : [
-                            {tag: 'dt', cls: ['compare-metric-label'], text: row.label},
-                            {tag: 'dd', cls: ['compare-metric-value'], text: row.value}
-                        ]
-                    }))
+                    cn : me.buildMetricsVdom(record, leaders)
                 }
             }, {
                 ntype: 'component',
                 cls  : ['compare-dev-heuristics'],
                 flex : 'none',
                 vdom : {
-                    cn: [{
-                        tag : 'div',
-                        cls : ['compare-heuristics-label'],
-                        text: `Heuristics (${hReadout})`
-                    }, {
-                        tag: 'div',
-                        cls: ['compare-heuristics-pills'],
-                        cn : badgeVdom
-                    }]
+                    cn: me.buildHeuristicsVdom(record)
                 }
             }]
         }
+    }
+
+    /**
+     * @summary Builds the heuristics readout and badge VDOM nodes from {@link DevIndex.view.home.component.Heuristics.getBadges}.
+     * @param {DevIndex.model.Contributor} record Hydrated contributor record.
+     * @returns {Object[]}
+     * @protected
+     */
+    buildHeuristicsVdom(record) {
+        let h        = record.heuristics,
+            badges   = Heuristics.getBadges(h),
+            hReadout = h ? `v:${Math.round(h.v || 0)} · a:${Number(h.a || 0).toFixed(1)}× · c:${Math.round(h.c || 0)}y` : '—',
+            pills    = badges.length
+                ? badges.map(badge => ({
+                    tag  : 'span',
+                    cls  : ['compare-heuristic-pill', badge.cls],
+                    text : `${badge.icon} ${badge.label}`,
+                    title: badge.title
+                }))
+                : [{tag: 'span', cls: ['compare-metric-muted'], text: 'No heuristic flags'}];
+
+        return [{
+            tag : 'div',
+            cls : ['compare-heuristics-label'],
+            text: `Heuristics (${hReadout})`
+        }, {
+            tag: 'div',
+            cls: ['compare-heuristics-pills'],
+            cn : pills
+        }]
+    }
+
+    /**
+     * @summary Builds the `<dl>` metric rows VDOM directly from a hydrated `Contributor` record and leader values.
+     * @param {DevIndex.model.Contributor} record  Hydrated contributor record.
+     * @param {Object}                     leaders Best values per metric across the comparison set.
+     * @returns {Object[]}
+     * @protected
+     */
+    buildMetricsVdom(record, leaders) {
+        let stats       = CompareService.getCareerStats(record),
+            rank        = record.initialRank ?? record.rank ?? null,
+            commitRatio = Number((record.commitRatio || 0).toFixed(1)),
+            privRatio   = Number((record.privateContributionsRatio || 0).toFixed(1)),
+            total       = Number(record.totalContributions) || 0,
+            followers   = Number(record.followers) || 0,
+            topRepoName = Array.isArray(record.topRepo) ? record.topRepo[0] : null,
+            topRepoCnt  = record.topRepoCount || 0,
+            fmt         = n => Number(n || 0).toLocaleString('en-US'),
+            isLeader    = (key, val) => leaders[key] !== undefined && leaders[key] !== null && val === leaders[key] && val > 0;
+
+        let rows = [
+            {
+                label : 'Global Rank',
+                leader: isLeader('rank', rank),
+                value : rank ? `#${fmt(rank)}` : '—'
+            },
+            {
+                label : 'Lifetime Total',
+                leader: isLeader('totalContributions', total),
+                value : fmt(total)
+            },
+            {
+                label : 'Peak Year',
+                leader: isLeader('peakContributions', stats.peakContributions),
+                value : stats.peakYear ? `${stats.peakYear} (${fmt(stats.peakContributions)})` : '—'
+            },
+            {
+                label : 'Active Span',
+                leader: isLeader('activeYears', stats.activeYears),
+                value : `${stats.activeSpan} (${stats.activeYears}y)`
+            },
+            {
+                label : 'Commit Ratio',
+                leader: isLeader('commitRatio', commitRatio),
+                value : `${commitRatio.toFixed(1)}%`
+            },
+            {
+                label : 'Private Share',
+                leader: false,
+                value : `${privRatio.toFixed(1)}%`
+            },
+            {
+                label : 'Followers',
+                leader: isLeader('followers', followers),
+                value : fmt(followers)
+            },
+            {
+                label : 'Top Repo',
+                leader: false,
+                value : topRepoName ? `${topRepoName} (${fmt(topRepoCnt)})` : '—'
+            }
+        ];
+
+        return rows.map(row => ({
+            tag: 'div',
+            cls: row.leader ? ['compare-metric-row', 'is-leader'] : ['compare-metric-row'],
+            cn : [
+                {tag: 'dt', cls: ['compare-metric-label'], text: row.label},
+                {tag: 'dd', cls: ['compare-metric-value'], text: row.value}
+            ]
+        }))
     }
 
     /**
@@ -602,6 +671,35 @@ class CompareContainer extends Container {
     }
 
     /**
+     * @summary Resolves the active responsive chart breakpoint from `viewportSize` or boot `viewportWidth`.
+     * @returns {String}
+     * @protected
+     */
+    getChartSize() {
+        let me = this;
+
+        if (me.viewportSize && CompareService.chartPresets[me.viewportSize]) {
+            return me.viewportSize
+        }
+
+        let width = Neo.windowConfigs?.[me.windowId]?.viewportWidth || Neo.config.viewportWidth || 1280;
+
+        if (width <= 640) {
+            return 'x-small'
+        }
+
+        if (width <= 1024) {
+            return 'small'
+        }
+
+        if (width <= 1296) {
+            return 'medium'
+        }
+
+        return 'large'
+    }
+
+    /**
      * @summary Re-renders once initial hierarchy construction completes.
      */
     onConstructed() {
@@ -611,7 +709,7 @@ class CompareContainer extends Container {
 
     /**
      * @summary Hydrates progressively during `users.jsonl` streaming and marks the load settled once
-     * streaming completes so omitted logins are reported only after the full index is loaded.
+     * streaming completes so unknown logins are pruned and reported only after the full index finishes loading.
      * @param {Object} [data] Store `load` event payload.
      * @protected
      */
@@ -634,45 +732,88 @@ class CompareContainer extends Container {
     }
 
     /**
-     * @summary Resolves current `compareLogins` against the bound store and updates chart, cards,
-     * subtitle, capacity controls, and empty/omitted states.
+     * @summary Drops unknown logins from both shared state and the URL hash once the stream has completed.
+     * @param {String[]} validLogins Canonical valid logins resolved from the store.
+     * @protected
+     */
+    pruneCompareLogins(validLogins) {
+        let me                 = this,
+            viewportController = me.up?.('viewport')?.getController?.();
+
+        if (viewportController?.setCompareLogins) {
+            viewportController.setCompareLogins(validLogins)
+        }
+
+        if ((me.compareLogins?.length || 0) !== validLogins.length) {
+            me.compareLogins = validLogins
+        }
+    }
+
+    /**
+     * @summary Resolves current `compareLogins` via O(1) `store.get(login)`, prunes unknown logins once
+     * streaming settles, and updates the responsive chart, cards (incrementally), subtitle, and controls.
      */
     renderComparison() {
-        let me           = this,
-            logins       = Array.isArray(me.compareLogins) ? me.compareLogins : [],
-            subtitle     = me.getReference('compare-subtitle'),
-            addBtn       = me.getReference('compare-add-button'),
-            addField     = me.getReference('compare-add-field'),
-            clearBtn     = me.getReference('compare-clear-button'),
-            notice       = me.getReference('compare-missing-notice'),
-            emptyState   = me.getReference('compare-empty-state'),
-            emptyTitle   = me.getReference('compare-empty-title'),
-            emptyText    = me.getReference('compare-empty-text'),
-            chartCard    = me.getReference('compare-chart-card'),
-            cardsGrid    = me.getReference('compare-cards-grid');
+        let me         = this,
+            logins     = Array.isArray(me.compareLogins) ? me.compareLogins : [],
+            subtitle   = me.getReference('compare-subtitle'),
+            addBtn     = me.getReference('compare-add-button'),
+            addField   = me.getReference('compare-add-field'),
+            clearBtn   = me.getReference('compare-clear-button'),
+            notice     = me.getReference('compare-missing-notice'),
+            emptyState = me.getReference('compare-empty-state'),
+            emptyTitle = me.getReference('compare-empty-title'),
+            emptyText  = me.getReference('compare-empty-text'),
+            chartCard  = me.getReference('compare-chart-card'),
+            cardsGrid  = me.getReference('compare-cards-grid');
 
         if (!subtitle || !chartCard || !cardsGrid) {
             return
         }
 
-        let {missing, resolved} = CompareService.resolveContributors(me.store, logins),
-            summaries           = resolved.map(item => CompareService.extractContributorSummary(item)),
-            metric              = me.metricMode || 'total',
-            signature           = [
+        let source  = me.store?.allItems || me.store,
+            records = [],
+            missing = [];
+
+        if (source) {
+            for (let rawLogin of logins) {
+                let record = source.get(rawLogin);
+
+                if (record) {
+                    records.push(record)
+                } else if (rawLogin) {
+                    missing.push(rawLogin)
+                }
+            }
+        }
+
+        if (me.isStoreLoaded && missing.length > 0) {
+            me.droppedLogins = missing;
+            me.pruneCompareLogins(records.map(record => record.login));
+            return
+        }
+
+        let metric       = me.metricMode || 'total',
+            chartSize    = me.getChartSize(),
+            focusRequest = me.pendingFocusAfterRemove,
+            signature    = [
                 me.isStoreLoaded ? '1' : '0',
                 metric,
+                chartSize,
                 logins.join(','),
-                summaries.map(s => `${s.login}:${s.rank ?? ''}:${s.totalContributions}`).join('|'),
-                missing.join(',')
+                records.map(r => `${r.login}:${r.initialRank ?? r.rank ?? ''}:${r.totalContributions}`).join('|'),
+                me.droppedLogins.join(','),
+                focusRequest ? `${focusRequest.index}:${focusRequest.modality}` : ''
             ].join('::');
 
         if (signature === me.lastRenderSignature) {
             return
         }
 
-        me.lastRenderSignature = signature;
+        me.lastRenderSignature     = signature;
+        me.pendingFocusAfterRemove = null;
 
-        let leaders = CompareService.getMetricLeaders(summaries),
+        let leaders = CompareService.getMetricLeaders(records),
             atCap   = logins.length >= CompareService.maxContributors;
 
         if (addBtn) {
@@ -688,19 +829,19 @@ class CompareContainer extends Container {
         }
 
         if (notice) {
-            if (me.isStoreLoaded && missing.length > 0) {
-                let noun = missing.length === 1 ? 'login was' : 'logins were';
+            if (me.isStoreLoaded && me.droppedLogins.length > 0) {
+                let names = me.droppedLogins.map(login => `@${login}`).join(', ');
 
                 notice.set({
                     hidden: false,
-                    text  : `${missing.length} requested ${noun} not present in the top 50,000 index and ${missing.length === 1 ? 'was' : 'were'} omitted.`
+                    text  : `Not found in the DevIndex index and removed from comparison: ${names}.`
                 })
             } else {
                 notice.hidden = true
             }
         }
 
-        if (summaries.length === 0) {
+        if (records.length === 0) {
             subtitle.text = 'Select 2 to 5 developers to compare multi-year contribution trajectories and heuristics.';
 
             if (emptyTitle) {
@@ -719,19 +860,20 @@ class CompareContainer extends Container {
             chartCard.hidden  = true;
             cardsGrid.hidden  = true;
             cardsGrid.removeAll();
+            me.scheduleFocusRestore(focusRequest, me.mounted ? me.promiseUpdate() : null);
             return
         }
 
-        let timeline = CompareService.buildAlignedTimeline(summaries, metric),
+        let timeline = CompareService.buildAlignedTimeline({metric, records, size: chartSize}),
             spanText = timeline.years.length
                 ? ` · aligned ${timeline.years[0]}–${timeline.years[timeline.years.length - 1]}`
                 : '';
 
-        subtitle.text = `${summaries.length} of ${CompareService.maxContributors} developers${spanText}`;
+        subtitle.text = `${records.length} of ${CompareService.maxContributors} developers${spanText}`;
 
-        if (summaries.length === 1) {
+        if (records.length === 1) {
             if (emptyTitle) {
-                emptyTitle.text = `Comparing @${summaries[0].login} — add at least 1 more developer`
+                emptyTitle.text = `Comparing @${records[0].login} — add at least 1 more developer`
             }
 
             if (emptyText) {
@@ -743,13 +885,134 @@ class CompareContainer extends Container {
             emptyState.hidden = true
         }
 
-        chartCard.vdom.cn = me.buildChartChildren(summaries);
+        chartCard.vdom.cn = me.buildChartChildren(timeline);
         chartCard.hidden  = false;
         chartCard.update();
 
-        cardsGrid.removeAll();
-        cardsGrid.add(summaries.map((summary, index) => me.buildDeveloperCard({index, leaders, summary})));
-        cardsGrid.hidden = false
+        me.scheduleFocusRestore(focusRequest, me.syncDeveloperCards(records, leaders))
+    }
+
+    /**
+     * @summary Moves keyboard focus to the adjacent card's remove button, or to the quick-add input when no cards remain.
+     * @param {{index: Number, modality: String}|null} focusRequest Captured post-removal focus request.
+     * @protected
+     */
+    restoreFocusAfterRemove(focusRequest) {
+        let me = this;
+
+        if (!focusRequest || me.isDestroyed) {
+            return
+        }
+
+        let cardsGrid = me.getReference('compare-cards-grid'),
+            cards     = cardsGrid?.items || [],
+            target;
+
+        if (cards.length > 0) {
+            let targetCard = cards[Math.min(focusRequest.index, cards.length - 1)];
+
+            target = targetCard?.down?.({isCompareRemoveButton: true}) || null
+        } else {
+            target = me.getReference('compare-add-field')
+        }
+
+        target?.focus?.({modality: focusRequest.modality})
+    }
+
+    /**
+     * @summary Defers focus restoration until `updatePromise` settles when mounted, or runs immediately in headless tests.
+     * @param {{index: Number, modality: String}|null} focusRequest  Captured post-removal focus request.
+     * @param {Promise<*>|null}                        updatePromise Optional pending VDOM update promise.
+     * @protected
+     */
+    scheduleFocusRestore(focusRequest, updatePromise) {
+        let me = this;
+
+        if (!focusRequest) {
+            return
+        }
+
+        if (updatePromise) {
+            updatePromise.then(() => {
+                me.restoreFocusAfterRemove(focusRequest)
+            }, () => {})
+        } else {
+            me.restoreFocusAfterRemove(focusRequest)
+        }
+    }
+
+    /**
+     * @summary Incrementally reconciles developer cards in `cardsGrid`, removing only departed cards and
+     * updating surviving cards in place so their DOM nodes and keyboard focus survive edits.
+     * @param {DevIndex.model.Contributor[]} records Hydrated contributor records in display order.
+     * @param {Object}                       leaders Best values per metric across the comparison set.
+     * @returns {Promise<*>|null}
+     * @protected
+     */
+    syncDeveloperCards(records, leaders) {
+        let me        = this,
+            cardsGrid = me.getReference('compare-cards-grid'),
+            desired   = new Set(records.map(r => r.login.toLowerCase())),
+            existing  = new Map(),
+            wasHidden = cardsGrid.hidden;
+
+        // 1. Remove only departed cards, leaving surviving card instances and DOM nodes untouched
+        for (let i = cardsGrid.items.length - 1; i >= 0; i--) {
+            let card = cardsGrid.items[i],
+                key  = card?.compareLogin?.toLowerCase();
+
+            if (!key || !desired.has(key)) {
+                cardsGrid.removeAt(i, true, true)
+            } else {
+                existing.set(key, card)
+            }
+        }
+
+        // 2. Update surviving cards in place and insert only newly added cards
+        records.forEach((record, index) => {
+            let key  = record.login.toLowerCase(),
+                card = existing.get(key);
+
+            if (card) {
+                let currentIndex = cardsGrid.items.indexOf(card);
+
+                if (currentIndex !== index) {
+                    cardsGrid.moveTo(currentIndex, index)
+                }
+
+                let nextCls = card.cls.filter(name => !name.startsWith('compare-series-'));
+
+                NeoArray.add(nextCls, `compare-series-${index + 1}`);
+                card.setSilent({cls: nextCls});
+
+                let metricsComp    = card.items?.[1],
+                    heuristicsComp = card.items?.[2];
+
+                if (metricsComp?.vdom) {
+                    metricsComp.vdom.cn = me.buildMetricsVdom(record, leaders)
+                }
+
+                if (heuristicsComp?.vdom) {
+                    heuristicsComp.vdom.cn = me.buildHeuristicsVdom(record)
+                }
+            } else {
+                cardsGrid.insert(index, me.buildDeveloperCard({index, leaders, record}), true)
+            }
+        });
+
+        cardsGrid.updateDepth = -1;
+
+        if (wasHidden) {
+            cardsGrid.hidden = false;
+            return me.mounted ? me.promiseUpdate() : null
+        }
+
+        if (cardsGrid.mounted) {
+            return cardsGrid.promiseUpdate()
+        }
+
+        cardsGrid.update();
+        return null
     }
 }
 

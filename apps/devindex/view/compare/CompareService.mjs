@@ -1,12 +1,12 @@
 import Base from '../../../../node_modules/neo.mjs/src/core/Base.mjs';
 
 /**
- * @summary Pure calculation, store lookup, aligned timeline geometry, heuristics formatting, and URL
- * query parsing for DevIndex head-to-head developer career comparison.
+ * @summary Aligned timeline geometry, career-span helpers, metric-leader detection, and URL query
+ * parsing for DevIndex head-to-head developer career comparison.
  *
- * Operates directly on both hydrated `DevIndex.model.Contributor` records and raw Turbo-mode JSON
- * objects (`l`, `n`, `tc`, `fy`, `y`, `cy`, `py`, `fl`, `hm`, `tr`, `cc`, `i`) so comparisons never
- * force full 50,000-record instantiation.
+ * Operates directly on hydrated `DevIndex.model.Contributor` records retrieved via `store.get(login)`
+ * so model calculated fields and `Heuristics` thresholds remain the single source of truth.
+ *
  * @class DevIndex.view.compare.CompareService
  * @extends Neo.core.Base
  * @singleton
@@ -18,6 +18,17 @@ class CompareService extends Base {
          * @protected
          */
         className: 'DevIndex.view.compare.CompareService',
+        /**
+         * Responsive SVG drawing geometries keyed by `Viewport#size` breakpoints so axis labels stay
+         * legible down to 360px mobile viewports.
+         * @member {Object} chartPresets
+         */
+        chartPresets: {
+            'x-small': {chartHeight: 200, chartWidth: 340,  minTickGap: 52, padBottom: 28, padLeft: 46, padRight: 18, padTop: 14},
+            small    : {chartHeight: 215, chartWidth: 680,  minTickGap: 58, padBottom: 30, padLeft: 54, padRight: 20, padTop: 16},
+            medium   : {chartHeight: 215, chartWidth: 1120, minTickGap: 64, padBottom: 30, padLeft: 58, padRight: 22, padTop: 16},
+            large    : {chartHeight: 215, chartWidth: 1120, minTickGap: 64, padBottom: 30, padLeft: 58, padRight: 22, padTop: 16}
+        },
         /**
          * Maximum number of developers admitted to one head-to-head comparison.
          * @member {Number} maxContributors=5
@@ -70,29 +81,33 @@ class CompareService extends Base {
     }
 
     /**
-     * @summary Computes shared calendar-year X-axis, aligned per-developer series values, Y-axis ticks,
-     * and SVG polyline/point geometry for the requested contribution metric.
-     * @param {Object[]} summaries         Normalized developer summaries from {@link #extractContributorSummary}.
-     * @param {String}   [metric='total']  Contribution series (`'total' | 'public' | 'commits' | 'private'`).
+     * @summary Computes the shared calendar-year X-axis, aligned per-developer series values, Y-axis ticks,
+     * and responsive SVG polyline/point geometry directly from hydrated `Contributor` records.
+     * @param {Object}                     [data={}]         Timeline build options.
+     * @param {String}                     [data.metric='total'] Contribution series (`'total' | 'public' | 'commits' | 'private'`).
+     * @param {DevIndex.model.Contributor[]} [data.records=[]] Hydrated contributor records in display order.
+     * @param {String}                     [data.size='large'] Viewport size breakpoint (`'x-small' | 'small' | 'medium' | 'large'`).
      * @returns {Object}
      */
-    buildAlignedTimeline(summaries, metric='total') {
+    buildAlignedTimeline({metric='total', records=[], size='large'}={}) {
         let me          = this,
-            currentYear = new Date().getFullYear(),
-            chartWidth  = 1120,
-            chartHeight = 225,
-            padLeft     = 58,
-            padRight    = 20,
-            padTop      = 16,
-            padBottom   = 30,
+            preset      = me.chartPresets[size] || me.chartPresets.large,
+            {chartHeight, chartWidth, minTickGap, padBottom, padLeft, padRight, padTop} = preset,
             plotWidth   = chartWidth  - padLeft - padRight,
-            plotHeight  = chartHeight - padTop  - padBottom;
+            plotHeight  = chartHeight - padTop  - padBottom,
+            currentYear = new Date().getFullYear();
 
-        if (!Array.isArray(summaries) || summaries.length === 0) {
+        if (!Array.isArray(records) || records.length === 0) {
             return {
                 chartHeight,
                 chartWidth,
                 maxValue: 0,
+                padBottom,
+                padLeft,
+                padRight,
+                padTop,
+                plotHeight,
+                plotWidth,
                 series  : [],
                 xTicks  : [],
                 yTicks  : [],
@@ -103,13 +118,16 @@ class CompareService extends Base {
         let minYear = Infinity,
             maxYear = -Infinity;
 
-        for (let summary of summaries) {
-            if (Number.isFinite(summary.firstYear) && summary.firstYear > 0) {
-                if (summary.firstYear < minYear) {
-                    minYear = summary.firstYear
+        for (let record of records) {
+            let firstYear = Number(record?.firstYear) || null,
+                len       = Array.isArray(record?.yearsArray) ? record.yearsArray.length : 0;
+
+            if (firstYear && firstYear > 0) {
+                if (firstYear < minYear) {
+                    minYear = firstYear
                 }
 
-                let endYear = summary.lastYear || summary.firstYear;
+                let endYear = len ? firstYear + len - 1 : firstYear;
 
                 if (endYear > maxYear) {
                     maxYear = endYear
@@ -128,14 +146,15 @@ class CompareService extends Base {
             years.push(year)
         }
 
-        let rawSeries = summaries.map((summary, idx) => {
-            let source = summary.years?.[metric] || [],
-                values = years.map(year => {
-                    if (!summary.firstYear || year < summary.firstYear) {
+        let rawSeries = records.map((record, idx) => {
+            let firstYear = Number(record?.firstYear) || null,
+                source    = me.getMetricSeries(record, metric),
+                values    = years.map(year => {
+                    if (!firstYear || year < firstYear) {
                         return null
                     }
 
-                    let offset = year - summary.firstYear;
+                    let offset = year - firstYear;
 
                     if (offset < 0 || offset >= source.length) {
                         return null
@@ -146,8 +165,8 @@ class CompareService extends Base {
 
             return {
                 color: me.seriesColors[idx % me.seriesColors.length],
-                login: summary.login,
-                name : summary.name || summary.login,
+                login: record.login,
+                name : record.name || record.login,
                 values
             }
         });
@@ -200,20 +219,31 @@ class CompareService extends Base {
             }
         });
 
-        let maxLabelCount = 8,
-            stride        = Math.max(1, Math.ceil(years.length / maxLabelCount)),
-            xTicks        = [];
+        let xTicks = [];
 
-        years.forEach((year, index) => {
-            if (index === 0 || index === years.length - 1 || index % stride === 0) {
-                let x = years.length > 1 ? padLeft + index * xStep : padLeft + plotWidth / 2;
+        if (years.length === 1) {
+            xTicks.push({
+                x   : Math.round((padLeft + plotWidth / 2) * 10) / 10,
+                year: years[0]
+            })
+        } else {
+            let lastX  = -Infinity,
+                finalX = padLeft + plotWidth;
 
-                xTicks.push({
-                    x   : Math.round(x * 10) / 10,
-                    year
-                })
-            }
-        });
+            years.forEach((year, index) => {
+                let x = padLeft + index * xStep;
+
+                if (index === 0) {
+                    xTicks.push({x: Math.round(x * 10) / 10, year});
+                    lastX = x
+                } else if (index === years.length - 1) {
+                    xTicks.push({x: Math.round(x * 10) / 10, year})
+                } else if ((x - lastX) >= minTickGap && (finalX - x) >= minTickGap) {
+                    xTicks.push({x: Math.round(x * 10) / 10, year});
+                    lastX = x
+                }
+            })
+        }
 
         return {
             chartHeight,
@@ -229,121 +259,6 @@ class CompareService extends Base {
             xTicks,
             yTicks,
             years
-        }
-    }
-
-    /**
-     * @summary Maps a contributor's `heuristics` object (`{v, a, c}`) onto badge descriptors matching
-     * {@link DevIndex.view.home.component.Heuristics}.
-     * @param {Object|null} heuristics Contributor heuristics object (`{v, a, c}`).
-     * @returns {Object[]}
-     */
-    describeHeuristics(heuristics) {
-        if (!heuristics) {
-            return []
-        }
-
-        let {a, c, v} = heuristics,
-            badges    = [];
-
-        if (v > 1000) {
-            badges.push({cls: 'fire', icon: '🔥', label: 'Superhuman Velocity', title: 'Velocity: Superhuman (>1k/day)'})
-        } else if (v > 100) {
-            badges.push({cls: 'bolt', icon: '⚡', label: 'High Velocity', title: 'Velocity: High (>100/day)'})
-        }
-
-        if (a > 10) {
-            badges.push({cls: 'rocket', icon: '🚀', label: 'Explosive Growth', title: 'Acceleration: Explosive Growth (>10x)'})
-        } else if (a > 2) {
-            badges.push({cls: 'trend-up', icon: '📈', label: 'Rising Star', title: 'Acceleration: Rising Star (>2x)'})
-        }
-
-        if (c > 10) {
-            badges.push({cls: 'pillar', icon: '🏛️', label: 'Community Pillar', title: 'Consistency: Community Pillar (>10y)'})
-        } else if (c > 5) {
-            badges.push({cls: 'shield', icon: '🛡️', label: 'Veteran', title: 'Consistency: Veteran (>5y)'})
-        }
-
-        if (badges.length === 0 && c <= 1) {
-            badges.push({cls: 'seedling', icon: '🌱', label: 'New Contributor', title: 'New Contributor'})
-        }
-
-        return badges
-    }
-
-    /**
-     * @summary Extracts normalized career, ratio, peak-year, and heuristic metrics from either a
-     * `Contributor` record instance or a raw Turbo-mode POJO.
-     * @param {Object} item                                   Contributor record or raw POJO.
-     * @param {Number} [currentYear=new Date().getFullYear()] Fallback calendar year when `firstYear` is absent.
-     * @returns {Object}
-     */
-    extractContributorSummary(item, currentYear=new Date().getFullYear()) {
-        let login              = item.login ?? item.l ?? '',
-            name               = item.name ?? item.n ?? login,
-            avatarUrl          = item.avatarUrl ?? item.i ?? null,
-            countryCode        = item.countryCode ?? item.cc ?? null,
-            rank               = item.initialRank ?? item.rank ?? null,
-            firstYear          = Number(item.firstYear ?? item.fy) || null,
-            rawTotal           = Array.isArray(item.yearsArray ?? item.y) ? (item.yearsArray ?? item.y) : [],
-            rawCommits         = Array.isArray(item.commitsArray ?? item.cy) ? (item.commitsArray ?? item.cy) : [],
-            rawPrivate         = Array.isArray(item.privateContributions ?? item.py) ? (item.privateContributions ?? item.py) : [],
-            totalContributions = Number(item.totalContributions ?? item.tc) || rawTotal.reduce((acc, n) => acc + (Number(n) || 0), 0),
-            totalCommits       = rawCommits.reduce((acc, n) => acc + (Number(n) || 0), 0),
-            totalPrivate       = rawPrivate.reduce((acc, n) => acc + (Number(n) || 0), 0),
-            totalPublic        = Math.max(0, totalContributions - totalPrivate),
-            commitRatio        = totalPublic === 0 ? 0 : (totalCommits / totalPublic) * 100,
-            privateRatio       = totalContributions === 0 ? 0 : (totalPrivate / totalContributions) * 100,
-            publicSeries       = rawTotal.map((val, idx) => Math.max(0, (Number(val) || 0) - (Number(rawPrivate[idx]) || 0))),
-            peakContributions  = 0,
-            peakYear           = null,
-            activeYears        = 0,
-            lastYear           = firstYear && rawTotal.length ? firstYear + rawTotal.length - 1 : firstYear,
-            topRepoRaw         = item.topRepo ?? item.tr ?? null,
-            heuristics         = item.heuristics ?? item.hm ?? null;
-
-        rawTotal.forEach((val, idx) => {
-            let count = Number(val) || 0;
-
-            if (count > 0) {
-                activeYears++
-            }
-
-            if (count >= peakContributions && count > 0) {
-                peakContributions = count;
-                peakYear          = firstYear ? firstYear + idx : currentYear
-            }
-        });
-
-        return {
-            activeSpan       : firstYear && lastYear ? `${firstYear}–${lastYear}` : '—',
-            activeYears,
-            avatarUrl,
-            commitRatio      : Math.round(commitRatio * 10) / 10,
-            countryCode,
-            firstYear,
-            followers        : Number(item.followers ?? item.fl) || 0,
-            heuristicBadges  : this.describeHeuristics(heuristics),
-            heuristics,
-            lastYear,
-            login,
-            name,
-            peakContributions,
-            peakYear,
-            privateRatio     : Math.round(privateRatio * 10) / 10,
-            rank,
-            topRepoCount     : Array.isArray(topRepoRaw) ? (Number(topRepoRaw[1]) || 0) : 0,
-            topRepoName      : Array.isArray(topRepoRaw) ? (topRepoRaw[0] || null) : null,
-            totalCommits,
-            totalContributions,
-            totalPrivate,
-            totalPublic,
-            years            : {
-                commits: rawCommits.map(n => Number(n) || 0),
-                private: rawPrivate.map(n => Number(n) || 0),
-                public : publicSeries,
-                total  : rawTotal.map(n => Number(n) || 0)
-            }
         }
     }
 
@@ -408,25 +323,87 @@ class CompareService extends Base {
     }
 
     /**
-     * @summary Computes the best value per metric across 2+ compared developers so leader badges highlight accurately.
-     * @param {Object[]} summaries Normalized developer summaries.
+     * @summary Derives peak-year and active-span statistics directly from a hydrated `Contributor` record.
+     * @param {DevIndex.model.Contributor} record Hydrated contributor record.
+     * @returns {{activeSpan: String, activeYears: Number, lastYear: Number|null, peakContributions: Number, peakYear: Number|null}}
+     */
+    getCareerStats(record) {
+        let firstYear         = Number(record?.firstYear) || null,
+            yearsArray        = Array.isArray(record?.yearsArray) ? record.yearsArray : [],
+            lastYear          = firstYear && yearsArray.length ? firstYear + yearsArray.length - 1 : firstYear,
+            activeYears       = 0,
+            peakContributions = 0,
+            peakYear          = null;
+
+        yearsArray.forEach((val, idx) => {
+            let count = Number(val) || 0;
+
+            if (count > 0) {
+                activeYears++
+            }
+
+            if (count >= peakContributions && count > 0) {
+                peakContributions = count;
+                peakYear          = firstYear ? firstYear + idx : null
+            }
+        });
+
+        return {
+            activeSpan: firstYear && lastYear ? `${firstYear}–${lastYear}` : '—',
+            activeYears,
+            lastYear,
+            peakContributions,
+            peakYear
+        }
+    }
+
+    /**
+     * @summary Computes the best value per metric across 2+ hydrated `Contributor` records so leader badges highlight accurately.
+     * @param {DevIndex.model.Contributor[]} records Hydrated contributor records.
      * @returns {Object}
      */
-    getMetricLeaders(summaries) {
-        if (!Array.isArray(summaries) || summaries.length < 2) {
+    getMetricLeaders(records) {
+        if (!Array.isArray(records) || records.length < 2) {
             return {}
         }
 
-        let ranked = summaries.filter(s => Number.isFinite(s.rank) && s.rank > 0);
+        let me     = this,
+            stats  = records.map(record => me.getCareerStats(record)),
+            ranks  = records.map(record => record.initialRank ?? record.rank).filter(r => Number.isFinite(r) && r > 0);
 
         return {
-            activeYears       : Math.max(...summaries.map(s => s.activeYears)),
-            commitRatio       : Math.max(...summaries.map(s => s.commitRatio)),
-            followers         : Math.max(...summaries.map(s => s.followers)),
-            peakContributions : Math.max(...summaries.map(s => s.peakContributions)),
-            rank              : ranked.length ? Math.min(...ranked.map(s => s.rank)) : null,
-            totalContributions: Math.max(...summaries.map(s => s.totalContributions))
+            activeYears       : Math.max(...stats.map(s => s.activeYears)),
+            commitRatio       : Math.max(...records.map(r => Number((r.commitRatio || 0).toFixed(1)))),
+            followers         : Math.max(...records.map(r => Number(r.followers) || 0)),
+            peakContributions : Math.max(...stats.map(s => s.peakContributions)),
+            rank              : ranks.length ? Math.min(...ranks) : null,
+            totalContributions: Math.max(...records.map(r => Number(r.totalContributions) || 0))
         }
+    }
+
+    /**
+     * @summary Reads the per-year series array for `metric` directly from a hydrated `Contributor` record.
+     * @param {DevIndex.model.Contributor} record Hydrated contributor record.
+     * @param {String}                     metric Series key (`'total' | 'public' | 'commits' | 'private'`).
+     * @returns {Number[]}
+     */
+    getMetricSeries(record, metric) {
+        let total = Array.isArray(record?.yearsArray) ? record.yearsArray : [],
+            priv  = Array.isArray(record?.privateContributions) ? record.privateContributions : [];
+
+        if (metric === 'commits') {
+            return Array.isArray(record?.commitsArray) ? record.commitsArray : []
+        }
+
+        if (metric === 'private') {
+            return priv
+        }
+
+        if (metric === 'public') {
+            return total.map((val, idx) => Math.max(0, (Number(val) || 0) - (Number(priv[idx]) || 0)))
+        }
+
+        return total
     }
 
     /**
@@ -494,47 +471,6 @@ class CompareService extends Base {
         }
 
         return currentLogins.filter(item => item.toLowerCase() !== lower)
-    }
-
-    /**
-     * @summary Resolves requested logins against the full unfiltered `Contributors` store items
-     * (`allItems` when filtered, else `_items`), preserving request order and collecting unmatched logins.
-     * @param {Neo.data.Store|null} store  Shared `Contributors` store instance.
-     * @param {String[]}            logins Ordered GitHub logins to resolve.
-     * @returns {{missing: String[], resolved: Object[]}}
-     */
-    resolveContributors(store, logins) {
-        if (!store || !Array.isArray(logins) || logins.length === 0) {
-            return {missing: [], resolved: []}
-        }
-
-        let sourceItems = store.allItems?._items || store._items || [],
-            lookup      = new Map();
-
-        for (let i = 0, len = sourceItems.length; i < len; i++) {
-            let item  = sourceItems[i],
-                login = item?.login ?? item?.l;
-
-            if (login) {
-                lookup.set(String(login).toLowerCase(), item)
-            }
-        }
-
-        let resolved = [],
-            missing  = [];
-
-        for (let rawLogin of logins) {
-            let key   = String(rawLogin).trim().toLowerCase(),
-                match = lookup.get(key);
-
-            if (match) {
-                resolved.push(match)
-            } else if (key) {
-                missing.push(rawLogin)
-            }
-        }
-
-        return {missing, resolved}
     }
 }
 

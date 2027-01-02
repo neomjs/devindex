@@ -174,7 +174,7 @@ test.describe('DevIndex Sponsorable & Hireable Maintainer Spotlight E2E (#287)',
                 {timeout: 15000}
             );
 
-            // Verify rank #1 sponsorable maintainer (jasperan, s: 0) is preserved at top of grid
+            // Verify top-ranked sponsorable maintainer (jasperan, s: 0) is preserved at top of grid
             await expect(page.locator('.devindex-grid-container .neo-grid-row').first()).toContainText(DATASET.topSponsorableLogin);
 
             // 2. Combine with Hireable Contributors -> exact count (3,147) & syncs Hireable Only checkbox

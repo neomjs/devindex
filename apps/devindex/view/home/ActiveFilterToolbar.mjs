@@ -55,14 +55,6 @@ class ActiveFilterToolbar extends Toolbar {
             ui       : 'secondary'
         }, '->', {
             ntype    : 'button',
-            cls      : ['devindex-filter-clear-all'],
-            handler  : 'up.onClearAllEcosystemFilters',
-            hidden   : true,
-            reference: 'clear-all-ecosystem-filters-button',
-            text     : 'Clear all',
-            ui       : 'ghost'
-        }, {
-            ntype    : 'button',
             cls      : ['devindex-filter-explorer-link'],
             iconCls  : 'fa-solid fa-diagram-project',
             reference: 'back-to-ecosystem-button',
@@ -105,6 +97,25 @@ class ActiveFilterToolbar extends Toolbar {
     }
 
     /**
+     * @summary Disables and clears a single ecosystem filter on the contributors store in one pass.
+     * @param {String} property Filter property (`'organization'` or `'topRepo'`).
+     * @protected
+     */
+    clearFilter(property) {
+        let filter = this.store?.getFilter(property);
+
+        if (filter && (!filter.disabled || filter.value !== null)) {
+            filter.isUpdating = true;
+
+            try {
+                filter.set({disabled: true, value: null})
+            } finally {
+                filter.isUpdating = false
+            }
+        }
+    }
+
+    /**
      * @summary Detaches store listeners before destruction.
      * @param {...*} args Destroy arguments forwarded to `super.destroy`.
      */
@@ -120,48 +131,17 @@ class ActiveFilterToolbar extends Toolbar {
     }
 
     /**
-     * @summary Clears both `organization` and `topRepo` filters on the contributors store in one pass.
-     */
-    onClearAllEcosystemFilters() {
-        let me         = this,
-            {store}    = me,
-            orgFilter  = store?.getFilter('organization'),
-            repoFilter = store?.getFilter('topRepo');
-
-        if (!store) {
-            return
-        }
-
-        if (orgFilter && repoFilter && orgFilter.value !== null && repoFilter.value !== null) {
-            orgFilter._value = null;
-            repoFilter.value = null
-        } else if (orgFilter && orgFilter.value !== null) {
-            orgFilter.value = null
-        } else if (repoFilter && repoFilter.value !== null) {
-            repoFilter.value = null
-        }
-    }
-
-    /**
      * @summary Clears only the active `organization` filter on the contributors store.
      */
     onClearOrganizationFilter() {
-        let filter = this.store?.getFilter('organization');
-
-        if (filter && filter.value !== null) {
-            filter.value = null
-        }
+        this.clearFilter('organization')
     }
 
     /**
      * @summary Clears only the active `topRepo` filter on the contributors store.
      */
     onClearTopRepoFilter() {
-        let filter = this.store?.getFilter('topRepo');
-
-        if (filter && filter.value !== null) {
-            filter.value = null
-        }
+        this.clearFilter('topRepo')
     }
 
     /**
@@ -183,14 +163,15 @@ class ActiveFilterToolbar extends Toolbar {
      * @summary Projects the store's active `organization` and `topRepo` filter values into clearable toolbar pills.
      */
     syncFilterPills() {
-        let me          = this,
-            {store}     = me,
-            orgPill     = me.getReference('organization-filter-pill'),
-            repoPill    = me.getReference('top-repo-filter-pill'),
-            clearAllBtn = me.getReference('clear-all-ecosystem-filters-button'),
-            orgValue    = store?.getFilter('organization')?.value || null,
-            repoValue   = store?.getFilter('topRepo')?.value || null,
-            hasAny      = Boolean(orgValue || repoValue);
+        let me         = this,
+            {store}    = me,
+            orgPill    = me.getReference('organization-filter-pill'),
+            repoPill   = me.getReference('top-repo-filter-pill'),
+            orgFilter  = store?.getFilter('organization'),
+            repoFilter = store?.getFilter('topRepo'),
+            orgValue   = orgFilter  && !orgFilter.disabled  ? (orgFilter.value  || null) : null,
+            repoValue  = repoFilter && !repoFilter.disabled ? (repoFilter.value || null) : null,
+            hasAny     = Boolean(orgValue || repoValue);
 
         if (orgPill) {
             orgPill.set({
@@ -206,10 +187,6 @@ class ActiveFilterToolbar extends Toolbar {
                 hidden   : !repoValue,
                 text     : repoValue ? `Top Repo: ${repoValue} ×` : ''
             })
-        }
-
-        if (clearAllBtn) {
-            clearAllBtn.hidden = !(orgValue && repoValue)
         }
 
         me.hidden = !hasAny

@@ -91,12 +91,14 @@ class MainContainerController extends Controller {
                 return
             }
 
-            let store = me.getReference('grid')?.store;
+            let store      = me.getReference('grid')?.store,
+                orgFilter  = store?.getFilter('organization'),
+                repoFilter = store?.getFilter('topRepo');
 
             if (
-                store?.getFilter('countryCode')?.value  ||
-                store?.getFilter('organization')?.value ||
-                store?.getFilter('topRepo')?.value
+                store?.getFilter('countryCode')?.value ||
+                (orgFilter  && !orgFilter.disabled  && orgFilter.value) ||
+                (repoFilter && !repoFilter.disabled && repoFilter.value)
             ) {
                 return
             }

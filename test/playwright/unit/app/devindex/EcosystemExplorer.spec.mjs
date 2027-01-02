@@ -29,9 +29,10 @@ import ViewportController          from '../../../../../apps/devindex/view/Viewp
 import ViewportStateProvider       from '../../../../../apps/devindex/view/ViewportStateProvider.mjs';
 import EcosystemExplorerContainer  from '../../../../../apps/devindex/view/analytics/EcosystemExplorerContainer.mjs';
 import EcosystemExplorerController from '../../../../../apps/devindex/view/analytics/EcosystemExplorerController.mjs';
-import ActiveFilterToolbar         from '../../../../../apps/devindex/view/home/ActiveFilterToolbar.mjs';
-import MainContainer               from '../../../../../apps/devindex/view/home/MainContainer.mjs';
-import StatusToolbar               from '../../../../../apps/devindex/view/home/StatusToolbar.mjs';
+import ActiveFilterToolbar            from '../../../../../apps/devindex/view/home/ActiveFilterToolbar.mjs';
+import EcosystemExplorerStateProvider from '../../../../../apps/devindex/view/analytics/EcosystemExplorerStateProvider.mjs';
+import MainContainer                  from '../../../../../apps/devindex/view/home/MainContainer.mjs';
+import StatusToolbar                  from '../../../../../apps/devindex/view/home/StatusToolbar.mjs';
 
 /**
  * Builds a deterministic mixed raw/hydrated contributor fixture covering multi-org users,
@@ -285,7 +286,7 @@ test.describe('DevIndex Ecosystem Explorer — worker-side aggregation & URL saf
             expect(controller.getStateProvider().getData('contributorCount')).toBe(6);
 
             // Filter Contributors to google only — Ecosystem Explorer MUST retain full unfiltered population
-            store.getFilter('organization').value = 'google';
+            controller.applyEcosystemFilter('organization', 'google');
             expect(store.count).toBe(3);
             expect(orgsStore.count).toBe(3);
             expect(reposStore.count).toBe(3);
@@ -314,27 +315,34 @@ test.describe('DevIndex Ecosystem Explorer — worker-side aggregation & URL saf
     });
 });
 
-test.describe('DevIndex Ecosystem Explorer — instant search & sorting', () => {
-    test('supports instant search and sorting (contributors, contributions, name) on both Organizations and Repositories', async () => {
-        const {controller, root, store} = await createExplorerHarness();
+test.describe('DevIndex Ecosystem Explorer — instant search & grid-header sorting', () => {
+    test('supports instant search and single-source grid store sorting without redundant sort dropdowns', async () => {
+        const {controller, explorer, root, store} = await createExplorerHarness();
 
         try {
             const orgsStore  = controller.getOrganizationsStore(),
                   reposStore = controller.getRepositoriesStore();
 
+            // Redundant sort ComboBoxes & dead sort-dropdown helpers are removed (grid headers are single source of truth)
+            expect(explorer.getReference('organizations-sort-field')).toBeNull();
+            expect(explorer.getReference('repositories-sort-field')).toBeNull();
+            expect(EcosystemExplorerController.getSortersForKey).toBeUndefined();
+            expect(controller.onOrganizationsSortChange).toBeUndefined();
+            expect(controller.onRepositoriesSortChange).toBeUndefined();
+            expect(controller.sortOrganizations).toBeUndefined();
+            expect(controller.sortRepositories).toBeUndefined();
+
             // Default sort: contributorCount DESC -> google (3), neomjs (2), vercel (1)
             expect(orgsStore.items.map(o => o.login)).toEqual(['google', 'neomjs', 'vercel']);
 
-            // Sort Organizations by totalContributions DESC -> google (42k), vercel (25k), neomjs (20k)
-            controller.onOrganizationsSortChange({value: {id: 'totalContributions', isRecord: true}});
+            // Sort Organizations via store.sort (backing grid header clicks)
+            orgsStore.sort({direction: 'DESC', property: 'totalContributions'});
             expect(orgsStore.items.map(o => o.login)).toEqual(['google', 'vercel', 'neomjs']);
 
-            // Sort Organizations by name ASC -> google, neomjs, vercel
-            controller.onOrganizationsSortChange({value: 'name'});
+            orgsStore.sort({direction: 'ASC', property: 'login'});
             expect(orgsStore.items.map(o => o.login)).toEqual(['google', 'neomjs', 'vercel']);
 
-            // Sort back by contributorCount DESC
-            controller.onOrganizationsSortChange({value: 'contributorCount'});
+            orgsStore.sort({direction: 'DESC', property: 'contributorCount'});
             expect(orgsStore.items.map(o => o.login)).toEqual(['google', 'neomjs', 'vercel']);
 
             // Instant search on Organizations
@@ -352,12 +360,11 @@ test.describe('DevIndex Ecosystem Explorer — instant search & sorting', () => 
             // neomjs/neo (3, 20k), vercel/next.js (1, 18k), facebook/react (1, 14k)
             expect(reposStore.items.map(r => r.slug)).toEqual(['neomjs/neo', 'vercel/next.js', 'facebook/react']);
 
-            // Sort Repositories by name ASC -> facebook/react, neomjs/neo, vercel/next.js
-            controller.onRepositoriesSortChange({value: 'name'});
+            // Sort Repositories via store.sort (backing grid header clicks)
+            reposStore.sort({direction: 'ASC', property: 'slug'});
             expect(reposStore.items.map(r => r.slug)).toEqual(['facebook/react', 'neomjs/neo', 'vercel/next.js']);
 
-            // Sort Repositories by totalContributions DESC -> neomjs/neo (20k), vercel/next.js (18k), facebook/react (14k)
-            controller.onRepositoriesSortChange({value: 'totalContributions'});
+            reposStore.sort({direction: 'DESC', property: 'totalContributions'});
             expect(reposStore.items.map(r => r.slug)).toEqual(['neomjs/neo', 'vercel/next.js', 'facebook/react']);
 
             // Instant search on Repositories (matches owner or repo name)
@@ -379,17 +386,36 @@ test.describe('DevIndex Ecosystem Explorer — instant search & sorting', () => 
 });
 
 test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToolbar round-trip', () => {
-    test('click-to-filter applies organization/topRepo filters, switches cleanly, composes with existing filters, and clears via pill', async () => {
+    test('ecosystem filters start disabled (zero streaming cost), toggle cleanly in one pass, compose with other filters, and clear via pill', async () => {
         const {activeFilterToolbar, controller, root, store} = await createExplorerHarness(),
               previousSetRoute                               = Neo.Main.setRoute,
               routeCalls                                     = [];
 
         Neo.Main.setRoute = payload => routeCalls.push(payload);
 
+        let filterEvents = 0;
+        const onFilter = () => { filterEvents++ };
+        store.on('filter', onFilter);
+
         try {
-            const orgPill     = activeFilterToolbar.getReference('organization-filter-pill'),
-                  repoPill    = activeFilterToolbar.getReference('top-repo-filter-pill'),
-                  clearAllBtn = activeFilterToolbar.getReference('clear-all-ecosystem-filters-button');
+            const orgPill    = activeFilterToolbar.getReference('organization-filter-pill'),
+                  repoPill   = activeFilterToolbar.getReference('top-repo-filter-pill'),
+                  orgFilter  = store.getFilter('organization'),
+                  repoFilter = store.getFilter('topRepo');
+
+            // Both custom filterBy filters start disabled so Contributors#add/splice skips per-row callbacks at boot
+            expect(orgFilter.disabled).toBe(true);
+            expect(orgFilter.effective).toBe(false);
+            expect(repoFilter.disabled).toBe(true);
+            expect(repoFilter.effective).toBe(false);
+
+            // Dead "Clear all" control and write-only state fields are absent
+            expect(activeFilterToolbar.getReference('clear-all-ecosystem-filters-button')).toBeNull();
+            expect(activeFilterToolbar.onClearAllEcosystemFilters).toBeUndefined();
+            expect(controller.syncActiveFilters).toBeUndefined();
+            expect(controller.onContributorsFilter).toBeUndefined();
+            expect(Object.hasOwn(EcosystemExplorerStateProvider.config.data, 'activeOrganizationFilter')).toBe(false);
+            expect(Object.hasOwn(EcosystemExplorerStateProvider.config.data, 'activeTopRepoFilter')).toBe(false);
 
             // Starts hidden when no ecosystem filter is active
             expect(activeFilterToolbar.hidden).toBe(true);
@@ -402,17 +428,21 @@ test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToo
             });
             expect(store.count).toBe(6);
             expect(routeCalls).toHaveLength(0);
+            expect(filterEvents).toBe(0);
 
-            // 2. Clicking an organization row activates organization filter, navigates to /home, shows pill
+            // 2. Clicking an organization row enables organization filter in 1 pass, navigates to /home, shows pill
             controller.onOrganizationCellClick({
                 dataField: 'login',
                 record   : controller.getOrganizationsStore().get('google')
             });
 
+            expect(filterEvents).toBe(1);
             expect(routeCalls).toHaveLength(1);
             expect(routeCalls[0].value).toBe('/home');
-            expect(store.getFilter('organization').value).toBe('google');
-            expect(store.getFilter('topRepo').value).toBeNull();
+            expect(orgFilter.disabled).toBe(false);
+            expect(orgFilter.value).toBe('google');
+            expect(repoFilter.disabled).toBe(true);
+            expect(repoFilter.value).toBeNull();
             expect(store.items.map(i => i.l)).toEqual(['alice', 'tobiu', 'claire']);
             // Structural rank recalculated within google: alice=1, tobiu=2, claire=3
             expect(store.items.map(i => i.rank)).toEqual([1, 2, 3]);
@@ -422,22 +452,25 @@ test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToo
             expect(orgPill.text).toBe('Organization: google ×');
             expect(orgPill.ariaLabel).toBe('Clear organization filter: google');
             expect(repoPill.hidden).toBe(true);
-            expect(clearAllBtn.hidden).toBe(true);
 
             // 3. Compose with an existing filter (countryCode = 'DE') -> narrows to tobiu only
             store.getFilter('countryCode').value = 'DE';
             expect(store.items.map(i => i.l)).toEqual(['tobiu']);
+            expect(filterEvents).toBe(2);
 
-            // 4. Switch to a repository filter by clicking a Top Repository row -> clears organization, keeps countryCode='DE'
+            // 4. Switch to a repository filter by clicking a Top Repository row -> disables org & enables topRepo in 1 pass
             controller.onRepositoryCellClick({
                 dataField: 'slug',
                 record   : controller.getRepositoriesStore().get('neomjs/neo')
             });
 
+            expect(filterEvents).toBe(3);
             expect(routeCalls).toHaveLength(2);
             expect(routeCalls[1].value).toBe('/home');
-            expect(store.getFilter('organization').value).toBeNull();
-            expect(store.getFilter('topRepo').value).toBe('neomjs/neo');
+            expect(orgFilter.disabled).toBe(true);
+            expect(orgFilter.value).toBeNull();
+            expect(repoFilter.disabled).toBe(false);
+            expect(repoFilter.value).toBe('neomjs/neo');
             expect(store.getFilter('countryCode').value).toBe('DE');
             // Among DE users whose topRepo is neomjs/neo: tobiu and bob (claire is FR)
             expect(store.items.map(i => i.l)).toEqual(['tobiu', 'bob']);
@@ -448,32 +481,21 @@ test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToo
             expect(repoPill.text).toBe('Top Repo: neomjs/neo ×');
             expect(repoPill.ariaLabel).toBe('Clear top repository filter: neomjs/neo');
 
-            // 5. Clear topRepo pill -> restores all DE users (countryCode filter preserved) and hides ActiveFilterToolbar
+            // 5. Clear topRepo pill -> disables topRepo in 1 pass, preserves countryCode='DE', hides ActiveFilterToolbar
             activeFilterToolbar.onClearTopRepoFilter();
-            expect(store.getFilter('topRepo').value).toBeNull();
+            expect(filterEvents).toBe(4);
+            expect(repoFilter.disabled).toBe(true);
+            expect(repoFilter.value).toBeNull();
+            expect(repoFilter.effective).toBe(false);
             expect(store.getFilter('countryCode').value).toBe('DE');
             expect(store.items.map(i => i.l)).toEqual(['tobiu', 'bob']);
             expect(activeFilterToolbar.hidden).toBe(true);
 
             // 6. Clear countryCode -> restores full unfiltered grid
             store.getFilter('countryCode').value = null;
-            expect(store.count).toBe(6);
-
-            // 7. Programmatically combining both organization + topRepo shows both pills and Clear all
-            store.getFilter('organization').value = 'google';
-            store.getFilter('topRepo').value      = 'neomjs/neo';
-            expect(store.items.map(i => i.l)).toEqual(['tobiu', 'claire']);
-            expect(activeFilterToolbar.hidden).toBe(false);
-            expect(orgPill.hidden).toBe(false);
-            expect(repoPill.hidden).toBe(false);
-            expect(clearAllBtn.hidden).toBe(false);
-
-            activeFilterToolbar.onClearAllEcosystemFilters();
-            expect(store.getFilter('organization').value).toBeNull();
-            expect(store.getFilter('topRepo').value).toBeNull();
-            expect(store.count).toBe(6);
-            expect(activeFilterToolbar.hidden).toBe(true)
+            expect(store.count).toBe(6)
         } finally {
+            store.un('filter', onFilter);
             Neo.Main.setRoute = previousSetRoute;
             root.destroy();
             store.destroy()
@@ -577,15 +599,30 @@ test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToo
         expect(controlsToggle.disabled).toBe(false);
         expect(headerToolbar.activeId).toBe('home-btn');
 
-        // Safe VDOM cell renderers emit text nodes, never raw html strings
+        // Safe VDOM cell renderers emit keyboard-activatable <button> triggers and text nodes, never raw html strings
         const rendererScope = {numberFormatter: new Intl.NumberFormat()},
               xssOrgCell    = EcosystemExplorerController.prototype.renderOrganizationCell.call(rendererScope, {record: {avatarUrl: null}, value: '<img src=x onerror=alert(1)>'}),
               xssRepoCell   = EcosystemExplorerController.prototype.renderRepositoryCell.call(rendererScope, {record: {name: '<svg>', owner: '<b>'}, value: '<b>/<svg>'}),
               xssTopCell    = EcosystemExplorerController.prototype.renderTopContributorCell.call(rendererScope, {record: {topContributorContributions: 42, topContributorLogin: '<u>', topContributorName: '<script>'}});
 
+        expect(xssOrgCell.tag).toBe('button');
+        expect(xssOrgCell.type).toBe('button');
+        expect(xssOrgCell['aria-label']).toContain('<img src=x onerror=alert(1)>');
+        expect(xssRepoCell.tag).toBe('button');
+        expect(xssRepoCell.type).toBe('button');
+        expect(xssRepoCell['aria-label']).toContain('<b>/<svg>');
         expect(JSON.stringify(xssOrgCell)).not.toContain('"html"');
         expect(JSON.stringify(xssRepoCell)).not.toContain('"html"');
         expect(JSON.stringify(xssTopCell)).not.toContain('"html"');
+
+        // Layout uses CSS-driven base layout (no inline flex beating responsive media queries) & visitor-facing copy
+        const panelsCfg = EcosystemExplorerContainer.config.items.find(item => item?.reference === 'ecosystem-panels'),
+              headerCfg = EcosystemExplorerContainer.config.items.find(item => item?.reference === 'ecosystem-header');
+
+        expect(EcosystemExplorerContainer.config.layout).toEqual({ntype: 'base'});
+        expect(panelsCfg.flex).toBeUndefined();
+        expect(headerCfg.flex).toBeUndefined();
+        expect(JSON.stringify(headerCfg)).not.toContain('Live worker-side');
 
         // Repeated identical replaceStoreItems calls (stream-end load matching final chunk) must never stick isLoading=true
         const orgsStore = Neo.create(EcosystemOrganizations, {appName: 'DevIndexEcoIsLoadingTest'});

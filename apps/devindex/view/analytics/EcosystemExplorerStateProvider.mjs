@@ -4,7 +4,7 @@ import StateProvider          from '../../../../node_modules/neo.mjs/src/state/P
 
 /**
  * @summary State provider for the Ecosystem Explorer view, owning the aggregated Organizations and
- * Top Repositories stores plus summary counters and active filter badges.
+ * Top Repositories stores plus summary counters.
  *
  * @class DevIndex.view.analytics.EcosystemExplorerStateProvider
  * @extends Neo.state.Provider
@@ -20,16 +20,6 @@ class EcosystemExplorerStateProvider extends StateProvider {
          * @member {Object} data
          */
         data: {
-            /**
-             * Currently active `organization` filter value on the main Contributors store.
-             * @member {String|null} data.activeOrganizationFilter=null
-             */
-            activeOrganizationFilter: null,
-            /**
-             * Currently active `topRepo` filter value on the main Contributors store.
-             * @member {String|null} data.activeTopRepoFilter=null
-             */
-            activeTopRepoFilter: null,
             /**
              * Total number of contributors currently indexed in the shared Contributors store.
              * @member {Number} data.contributorCount=0

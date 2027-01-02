@@ -29,7 +29,6 @@
         }
     }
 
-    .devindex-filter-clear-all.neo-button,
     .devindex-filter-explorer-link.neo-button {
         font-size : var(--neo-font-size-small, 0.875rem);
         min-height: 28px;

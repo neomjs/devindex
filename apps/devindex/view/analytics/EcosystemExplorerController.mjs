@@ -2,9 +2,9 @@ import Controller   from '../../../../node_modules/neo.mjs/src/controller/Compon
 import Contributors from '../../store/Contributors.mjs';
 
 const
-    SAFE_GITHUB_REPO_REGEX    = /^[A-Za-z0-9._-]{1,100}$/,
-    SAFE_GITHUB_SEGMENT_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/,
-    STREAM_AGGREGATE_THROTTLE = 250;
+    safeGitHubRepoRegex     = /^[A-Za-z0-9._-]{1,100}$/,
+    safeGitHubSegmentRegex  = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/,
+    streamAggregateThrottle = 250;
 
 /**
  * @summary Orchestrates worker-side aggregation of organizations and top repositories over `DevIndex.store.Contributors`,
@@ -35,35 +35,59 @@ class EcosystemExplorerController extends Controller {
     numberFormatter = new Intl.NumberFormat()
 
     /**
-     * @summary Applies an `organization` or `topRepo` filter to the shared `Contributors` store, clearing the
-     * complementary ecosystem filter in a single pass while preserving unrelated filters (country, search, etc.).
+     * @summary Applies an `organization` or `topRepo` filter to the shared `Contributors` store, disabling and clearing
+     * the complementary ecosystem filter in a single pass while preserving unrelated filters (country, search, etc.).
      * @param {String}      property Filter property (`'organization'` or `'topRepo'`).
      * @param {String|null} value    Filter value to activate, or `null` to clear.
      */
     applyEcosystemFilter(property, value) {
-        let me          = this,
-            store       = me.getContributorsStore(),
-            otherProp   = property === 'organization' ? 'topRepo' : 'organization',
-            target      = store?.getFilter(property),
-            other       = store?.getFilter(otherProp),
-            targetValue = value || null;
+        let me             = this,
+            store          = me.getContributorsStore(),
+            otherProp      = property === 'organization' ? 'topRepo' : 'organization',
+            target         = store?.getFilter(property),
+            other          = store?.getFilter(otherProp),
+            targetValue    = value || null,
+            targetDisabled = !targetValue,
+            targetChanged, otherChanged;
 
         if (!store || !target) {
             return
         }
 
-        if (other && other.value !== null) {
-            if (target.value !== targetValue) {
-                other._value = null;
-                target.value = targetValue
-            } else {
-                other.value = null
-            }
-        } else if (target.value !== targetValue) {
-            target.value = targetValue
+        targetChanged = target.value !== targetValue || target.disabled !== targetDisabled;
+        otherChanged  = Boolean(other && (other.value !== null || !other.disabled));
+
+        if (!targetChanged && !otherChanged) {
+            return
         }
 
-        me.syncActiveFilters()
+        if (otherChanged && targetChanged) {
+            other.suspendEvents = true;
+
+            try {
+                other.set({disabled: true, value: null})
+            } finally {
+                other.suspendEvents = false
+            }
+        } else if (otherChanged) {
+            other.isUpdating = true;
+
+            try {
+                other.set({disabled: true, value: null})
+            } finally {
+                other.isUpdating = false
+            }
+
+            return
+        }
+
+        target.isUpdating = true;
+
+        try {
+            target.set({disabled: targetDisabled, value: targetValue})
+        } finally {
+            target.isUpdating = false
+        }
     }
 
     /**
@@ -77,9 +101,8 @@ class EcosystemExplorerController extends Controller {
             reposStore   = me.getRepositoriesStore();
 
         contributors?.un?.({
-            filter: me.onContributorsFilter,
-            load  : me.onContributorsLoad,
-            scope : me
+            load : me.onContributorsLoad,
+            scope: me
         });
 
         orgsStore?.un?.({
@@ -141,9 +164,8 @@ class EcosystemExplorerController extends Controller {
             reposStore   = me.getRepositoriesStore();
 
         contributors?.on?.({
-            filter: me.onContributorsFilter,
-            load  : me.onContributorsLoad,
-            scope : me
+            load : me.onContributorsLoad,
+            scope: me
         });
 
         orgsStore?.on?.({
@@ -156,15 +178,7 @@ class EcosystemExplorerController extends Controller {
             scope : me
         });
 
-        me.refreshAggregations();
-        me.syncActiveFilters()
-    }
-
-    /**
-     * @summary Keeps active ecosystem filter indicators in sync whenever the Contributors store filters change.
-     */
-    onContributorsFilter() {
-        this.syncActiveFilters()
+        me.refreshAggregations()
     }
 
     /**
@@ -177,7 +191,7 @@ class EcosystemExplorerController extends Controller {
             now = Date.now();
 
         if (data?.isLoading) {
-            if (now - me.lastStreamAggregateAt < STREAM_AGGREGATE_THROTTLE) {
+            if (now - me.lastStreamAggregateAt < streamAggregateThrottle) {
                 return
             }
             me.lastStreamAggregateAt = now
@@ -224,22 +238,6 @@ class EcosystemExplorerController extends Controller {
     }
 
     /**
-     * @summary Applies the selected sort mode (`contributorCount`, `totalContributions`, or `name`) to Organizations.
-     * @param {Object} data ComboBox `change` event payload.
-     */
-    onOrganizationsSortChange(data) {
-        let value = data?.value;
-
-        if (Neo.isRecord(value) || (value && typeof value === 'object' && 'id' in value)) {
-            value = value.id
-        }
-
-        if (value) {
-            this.sortOrganizations(value)
-        }
-    }
-
-    /**
      * @summary Updates the visible organization count badge after local instant-search filtering.
      */
     onOrganizationsStoreFilter() {
@@ -261,22 +259,6 @@ class EcosystemExplorerController extends Controller {
 
         if (filter) {
             filter.value = value
-        }
-    }
-
-    /**
-     * @summary Applies the selected sort mode (`contributorCount`, `totalContributions`, or `name`) to Repositories.
-     * @param {Object} data ComboBox `change` event payload.
-     */
-    onRepositoriesSortChange(data) {
-        let value = data?.value;
-
-        if (Neo.isRecord(value) || (value && typeof value === 'object' && 'id' in value)) {
-            value = value.id
-        }
-
-        if (value) {
-            this.sortRepositories(value)
         }
     }
 
@@ -342,30 +324,6 @@ class EcosystemExplorerController extends Controller {
     }
 
     /**
-     * @summary Replaces a Turbo-mode aggregation store's items without deep `Neo.isEqual` array comparisons or the
-     * `Store#beforeSetData` `isLoading` short-circuit when two consecutive stream passes produce equal arrays.
-     * @param {Neo.data.Store} store Target aggregation store (`organizations` or `repositories`).
-     * @param {Object[]}       items Freshly aggregated item array.
-     * @static
-     */
-    static replaceStoreItems(store, items) {
-        if (!items.length) {
-            store.isLoading = false;
-            store.count > 0 && store.clear();
-            return
-        }
-
-        if (store.count > 0 || store.allItems?.count > 0) {
-            store.suspendEvents = true;
-            store.clear();
-            store.suspendEvents = false
-        }
-
-        store.isLoading = false;
-        store.add(items, false)
-    }
-
-    /**
      * @summary Formats numeric grid cell values with locale thousands separators.
      * @param {Object} data       Grid renderer payload.
      * @param {Number} data.value Numeric metric value.
@@ -379,14 +337,16 @@ class EcosystemExplorerController extends Controller {
     }
 
     /**
-     * @summary Renders an organization cell with an optional avatar (or fallback icon) and login handle.
+     * @summary Renders a keyboard-activatable organization button cell with an optional avatar (or fallback icon)
+     * and login handle.
      * @param {Object} data        Grid renderer payload.
      * @param {Object} data.record Aggregated organization record.
      * @param {String} data.value  Organization login.
-     * @returns {Object} Safe VDOM node tree for the cell.
+     * @returns {Object} Safe VDOM button node tree for the cell.
      */
     renderOrganizationCell({record, value}) {
         let avatarSrc = EcosystemExplorerController.getAvatarUrl(record?.avatarUrl, 48),
+            label     = value || '',
             cn        = [];
 
         if (avatarSrc) {
@@ -407,25 +367,30 @@ class EcosystemExplorerController extends Controller {
         cn.push({
             tag : 'span',
             cls : ['devindex-eco-org-login'],
-            text: value || ''
+            text: label
         });
 
         return {
-            cls: ['devindex-eco-org-cell'],
+            tag         : 'button',
+            'aria-label': `Filter leaderboard by organization ${label}`,
+            cls         : ['devindex-eco-org-cell', 'devindex-eco-filter-trigger'],
+            type        : 'button',
             cn
         }
     }
 
     /**
-     * @summary Renders a repository slug cell split into muted owner prefix and emphasized repository name.
+     * @summary Renders a keyboard-activatable repository button cell split into muted owner prefix and emphasized
+     * repository name.
      * @param {Object} data        Grid renderer payload.
      * @param {Object} data.record Aggregated repository record.
      * @param {String} data.value  Repository slug (`owner/name`).
-     * @returns {Object} Safe VDOM node tree for the cell.
+     * @returns {Object} Safe VDOM button node tree for the cell.
      */
     renderRepositoryCell({record, value}) {
         let owner = record?.owner || '',
             name  = record?.name || value || '',
+            label = value || (owner ? `${owner}/${name}` : name),
             cn    = [{
                 tag: 'span',
                 cls: ['devindex-eco-repo-icon', 'fa-solid', 'fa-code-branch']
@@ -446,7 +411,10 @@ class EcosystemExplorerController extends Controller {
         });
 
         return {
-            cls: ['devindex-eco-repo-cell'],
+            tag         : 'button',
+            'aria-label': `Filter leaderboard by repository ${label}`,
+            cls         : ['devindex-eco-repo-cell', 'devindex-eco-filter-trigger'],
+            type        : 'button',
             cn
         }
     }
@@ -458,10 +426,10 @@ class EcosystemExplorerController extends Controller {
      * @returns {Object} Safe VDOM node tree for the cell.
      */
     renderTopContributorCell({record}) {
-        let login   = record?.topContributorLogin || '',
-            name    = record?.topContributorName || '',
+        let login    = record?.topContributorLogin || '',
+            name     = record?.topContributorName || '',
             contribs = Number(record?.topContributorContributions) || 0,
-            label   = name && name !== login ? `${name} (@${login})` : (login ? `@${login}` : '—');
+            label    = name && name !== login ? `${name} (@${login})` : (login ? `@${login}` : '—');
 
         return {
             cls: ['devindex-eco-top-contributor'],
@@ -475,51 +443,6 @@ class EcosystemExplorerController extends Controller {
                 text: login ? this.numberFormatter.format(contribs) : ''
             }]
         }
-    }
-
-    /**
-     * @summary Updates the `EcosystemOrganizations` store sorters for the requested sort mode.
-     * @param {String} sortKey One of `'contributorCount'`, `'totalContributions'`, or `'name'`.
-     */
-    sortOrganizations(sortKey) {
-        let store = this.getOrganizationsStore();
-
-        if (!store) {
-            return
-        }
-
-        let sorters = EcosystemExplorerController.getSortersForKey(sortKey, 'login');
-
-        store.sorters = sorters
-    }
-
-    /**
-     * @summary Updates the `EcosystemRepositories` store sorters for the requested sort mode.
-     * @param {String} sortKey One of `'contributorCount'`, `'totalContributions'`, or `'name'`.
-     */
-    sortRepositories(sortKey) {
-        let store = this.getRepositoriesStore();
-
-        if (!store) {
-            return
-        }
-
-        let sorters = EcosystemExplorerController.getSortersForKey(sortKey, 'slug');
-
-        store.sorters = sorters
-    }
-
-    /**
-     * @summary Projects the main Contributors store's active `organization` and `topRepo` filters into local state.
-     */
-    syncActiveFilters() {
-        let me    = this,
-            store = me.getContributorsStore();
-
-        me.getStateProvider().setData({
-            activeOrganizationFilter: store?.getFilter('organization')?.value || null,
-            activeTopRepoFilter     : store?.getFilter('topRepo')?.value || null
-        })
     }
 
     /**
@@ -678,7 +601,7 @@ class EcosystemExplorerController extends Controller {
 
         let trimmed = login.trim();
 
-        if (!trimmed || trimmed === '.' || trimmed === '..' || !SAFE_GITHUB_SEGMENT_REGEX.test(trimmed)) {
+        if (!trimmed || trimmed === '.' || trimmed === '..' || !safeGitHubSegmentRegex.test(trimmed)) {
             return null
         }
 
@@ -708,7 +631,7 @@ class EcosystemExplorerController extends Controller {
         if (
             !owner || !repo ||
             owner === '.' || owner === '..' || repo === '.' || repo === '..' ||
-            !SAFE_GITHUB_SEGMENT_REGEX.test(owner) || !SAFE_GITHUB_REPO_REGEX.test(repo)
+            !safeGitHubSegmentRegex.test(owner) || !safeGitHubRepoRegex.test(repo)
         ) {
             return null
         }
@@ -751,30 +674,28 @@ class EcosystemExplorerController extends Controller {
     }
 
     /**
-     * @summary Maps a user-facing sort selector key to Neo Store sorter configurations.
-     * @param {String} sortKey   Sort selector value (`'contributorCount'`, `'totalContributions'`, or `'name'`).
-     * @param {String} nameField Property used when sorting alphabetically (`'login'` or `'slug'`).
-     * @returns {Object[]} Array of `Neo.collection.Sorter` config objects.
+     * @summary Replaces a Turbo-mode aggregation store's items without deep `Neo.isEqual` array comparisons or the
+     * `Store#beforeSetData` `isLoading` short-circuit when two consecutive stream passes produce equal arrays.
+     * Workaround for neomjs/neo#25362 (fixed on Engine `dev` for 14.4 — retire on the 14.4 upgrade).
+     * @param {Neo.data.Store} store Target aggregation store (`organizations` or `repositories`).
+     * @param {Object[]}       items Freshly aggregated item array.
      * @static
      */
-    static getSortersForKey(sortKey, nameField) {
-        if (sortKey === 'totalContributions') {
-            return [
-                {direction: 'DESC', property: 'totalContributions'},
-                {direction: 'DESC', property: 'contributorCount'}
-            ]
+    static replaceStoreItems(store, items) {
+        if (!items.length) {
+            store.isLoading = false;
+            store.count > 0 && store.clear();
+            return
         }
 
-        if (sortKey === 'name') {
-            return [
-                {direction: 'ASC', property: nameField}
-            ]
+        if (store.count > 0 || store.allItems?.count > 0) {
+            store.suspendEvents = true;
+            store.clear();
+            store.suspendEvents = false
         }
 
-        return [
-            {direction: 'DESC', property: 'contributorCount'},
-            {direction: 'DESC', property: 'totalContributions'}
-        ]
+        store.isLoading = false;
+        store.add(items, false)
     }
 }
 

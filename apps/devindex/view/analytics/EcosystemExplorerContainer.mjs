@@ -1,15 +1,8 @@
-import ComboBox     from '../../../../node_modules/neo.mjs/src/form/field/ComboBox.mjs';
-import Container    from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import Controller   from './EcosystemExplorerController.mjs';
-import Grid         from '../../../../node_modules/neo.mjs/src/grid/Container.mjs';
+import Container     from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import Controller    from './EcosystemExplorerController.mjs';
+import Grid          from '../../../../node_modules/neo.mjs/src/grid/Container.mjs';
 import StateProvider from './EcosystemExplorerStateProvider.mjs';
-import TextField    from '../../../../node_modules/neo.mjs/src/form/field/Text.mjs';
-
-const createSortOptions = () => [
-    {id: 'contributorCount',   name: 'By Contributors'},
-    {id: 'totalContributions', name: 'By Contributions'},
-    {id: 'name',               name: 'By Name (A–Z)'}
-];
+import TextField     from '../../../../node_modules/neo.mjs/src/form/field/Text.mjs';
 
 const numberFormatter = new Intl.NumberFormat();
 
@@ -43,7 +36,6 @@ class EcosystemExplorerContainer extends Container {
         items: [{
             module   : Container,
             cls      : ['devindex-ecosystem-header'],
-            flex     : 'none',
             layout   : {align: 'center', ntype: 'hbox', wrap: 'wrap'},
             reference: 'ecosystem-header',
             items    : [{
@@ -60,7 +52,7 @@ class EcosystemExplorerContainer extends Container {
                     ntype: 'component',
                     cls  : ['devindex-ecosystem-subtitle'],
                     tag  : 'p',
-                    text : 'Live worker-side organization & top-repository rankings across indexed contributors. Click any row to filter the leaderboard.'
+                    text : 'Organization & top-repository rankings derived from the 50,000+ indexed GitHub contributors. Select any organization or repository to filter the leaderboard.'
                 }]
             }, {
                 module: Container,
@@ -123,7 +115,6 @@ class EcosystemExplorerContainer extends Container {
         }, {
             module   : Container,
             cls      : ['devindex-ecosystem-panels'],
-            flex     : 1,
             layout   : {ntype: 'base'},
             reference: 'ecosystem-panels',
             items    : [{
@@ -174,19 +165,6 @@ class EcosystemExplorerContainer extends Container {
                             listeners      : {change: 'onOrganizationsSearchChange'},
                             placeholderText: 'Search organizations…',
                             reference      : 'organizations-search-field'
-                        }, {
-                            module        : ComboBox,
-                            clearable     : false,
-                            cls           : ['devindex-eco-sort-field'],
-                            editable      : false,
-                            flex          : 'none',
-                            forceSelection: true,
-                            hideLabel     : true,
-                            listeners     : {change: 'onOrganizationsSortChange'},
-                            reference     : 'organizations-sort-field',
-                            store         : {data: createSortOptions()},
-                            value         : 'contributorCount',
-                            width         : 160
                         }]
                     }]
                 }, {
@@ -293,19 +271,6 @@ class EcosystemExplorerContainer extends Container {
                             listeners      : {change: 'onRepositoriesSearchChange'},
                             placeholderText: 'Search repositories…',
                             reference      : 'repositories-search-field'
-                        }, {
-                            module        : ComboBox,
-                            clearable     : false,
-                            cls           : ['devindex-eco-sort-field'],
-                            editable      : false,
-                            flex          : 'none',
-                            forceSelection: true,
-                            hideLabel     : true,
-                            listeners     : {change: 'onRepositoriesSortChange'},
-                            reference     : 'repositories-sort-field',
-                            store         : {data: createSortOptions()},
-                            value         : 'contributorCount',
-                            width         : 160
                         }]
                     }]
                 }, {
@@ -361,10 +326,10 @@ class EcosystemExplorerContainer extends Container {
             }]
         }],
         /**
-         * @member {Object} layout={align:'stretch',ntype:'vbox'}
+         * @member {Object} layout={ntype:'base'}
          * @reactive
          */
-        layout: {align: 'stretch', ntype: 'vbox'},
+        layout: {ntype: 'base'},
         /**
          * @member {Neo.state.Provider} stateProvider=StateProvider
          * @reactive

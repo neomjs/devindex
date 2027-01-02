@@ -40,8 +40,8 @@ class Contributors extends Store {
             {property: 'isHireable',   operator: '===',  value: null},
             {property: 'login',        operator: 'like', value: null},
             {property: 'name',         operator: 'like', value: null},
-            {property: 'organization', value: null, filterBy: data => Contributors.filterByOrganization(data)},
-            {property: 'topRepo',      value: null, filterBy: data => Contributors.filterByTopRepo(data)}
+            {disabled: true, property: 'organization', value: null, filterBy: data => Contributors.filterByOrganization(data)},
+            {disabled: true, property: 'topRepo',      value: null, filterBy: data => Contributors.filterByTopRepo(data)}
         ],
         /**
          * @member {Object} pipeline

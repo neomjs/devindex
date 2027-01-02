@@ -37,12 +37,12 @@ class HeaderToolbar extends Toolbar {
          * @member {Object[]} items
          */
         items: [{
-            cls     : ['logo'],
-            iconCls : 'neo-logo-blue',
-            minWidth: 60,
+            ariaLabel: 'DevIndex',
+            cls      : ['logo'],
+            iconCls  : 'neo-logo-blue',
             reference: 'home-button',
-            route   : '/home',
-            text    : 'DevIndex'
+            route    : '/home',
+            text     : 'DevIndex'
         }, '->', {
             reference: 'analytics-button',
             route    : '/analytics',
@@ -57,6 +57,7 @@ class HeaderToolbar extends Toolbar {
             text     : 'Learn'
         }, {
             ntype    : 'container',
+            cls      : ['devindex-header-social-icons'],
             layout   : 'hbox',
             reference: 'header-social-icons',
 

@@ -79,6 +79,7 @@
             }
         }
 
+        .devindex-sponsors-filter,
         .devindex-watchlist-filter {
             margin-top: .3em;
         }
@@ -217,98 +218,6 @@
 
                 &.is-error {
                     color: var(--devindex-saved-views-error);
-                }
-            }
-        }
-
-        .devindex-spotlight-label {
-            margin-top: 0.25em;
-        }
-
-        .devindex-spotlight-filters {
-            border-bottom : 1px solid var(--neo-color-border-subtle, var(--neo-color-border-default));
-            gap           : 6px;
-            margin-bottom : 0.65em;
-            margin-top    : 6px;
-            max-width     : 100%;
-            padding-bottom: 0.75em;
-            width         : 200px;
-
-            .devindex-spotlight-pill.neo-button {
-                --neo-button-background-color        : var(--devindex-spotlight-pill-bg);
-                --neo-button-background-color-active : var(--devindex-spotlight-pill-active-bg);
-                --neo-button-background-color-hover  : var(--devindex-spotlight-pill-bg-hover);
-                --neo-button-background-color-pressed: var(--devindex-spotlight-pill-active-bg);
-                --neo-button-border                  : 1px solid var(--devindex-spotlight-pill-border);
-                --neo-button-border-active           : 1px solid var(--devindex-spotlight-pill-active-border);
-                --neo-button-border-hover            : 1px solid var(--devindex-spotlight-pill-border-hover);
-                --neo-button-border-pressed          : 1px solid var(--devindex-spotlight-pill-active-border);
-                --neo-button-border-radius           : 999px;
-                --neo-button-color                   : var(--devindex-spotlight-pill-color);
-                --neo-button-color-active            : var(--devindex-spotlight-pill-active-color);
-                --neo-button-color-hover             : var(--devindex-spotlight-pill-color);
-                --neo-button-color-pressed           : var(--devindex-spotlight-pill-active-color);
-                --neo-button-glyph-color             : var(--devindex-spotlight-pill-icon-color);
-                --neo-button-glyph-color-active      : var(--devindex-spotlight-pill-active-icon-color);
-                --neo-button-glyph-color-hover       : var(--devindex-spotlight-pill-icon-color);
-                --neo-button-glyph-color-pressed     : var(--devindex-spotlight-pill-active-icon-color);
-                --neo-button-glyph-margin-inline     : 0 6px;
-                --neo-button-height                  : auto;
-                --neo-button-margin                  : 0;
-                --neo-button-padding                 : 4px 10px;
-                --neo-button-text-font-size          : 0.75rem;
-                --neo-button-text-font-weight        : var(--neo-font-weight-medium, 500);
-                --neo-button-text-line-height        : 1.25;
-
-                box-sizing     : border-box;
-                justify-content: flex-start;
-                max-width      : 100%;
-                min-height     : 28px;
-                text-align     : left;
-                transition     : background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
-                width          : 100%;
-
-                .neo-button-glyph {
-                    flex-shrink: 0;
-                    font-size  : 0.85em;
-                }
-
-                .neo-button-text {
-                    overflow   : hidden;
-                    white-space: normal;
-                    word-break : break-word;
-                }
-
-                &:focus-visible {
-                    outline       : 2px solid var(--neo-color-focus-ring);
-                    outline-offset: 2px;
-                }
-
-                &.devindex-spotlight-sponsorable {
-                    --neo-button-glyph-color      : var(--devindex-spotlight-sponsor-icon-color);
-                    --neo-button-glyph-color-hover: var(--devindex-spotlight-sponsor-icon-color);
-                }
-
-                &.devindex-spotlight-hireable {
-                    --neo-button-glyph-color      : var(--devindex-spotlight-hireable-icon-color);
-                    --neo-button-glyph-color-hover: var(--devindex-spotlight-hireable-icon-color);
-                }
-
-                &.devindex-spotlight-organic {
-                    --neo-button-glyph-color      : var(--devindex-spotlight-organic-icon-color);
-                    --neo-button-glyph-color-hover: var(--devindex-spotlight-organic-icon-color);
-                }
-
-                &.pressed {
-                    --neo-button-background-color      : var(--devindex-spotlight-pill-active-bg);
-                    --neo-button-background-color-hover: var(--devindex-spotlight-pill-active-bg-hover);
-                    --neo-button-border                : 1px solid var(--devindex-spotlight-pill-active-border);
-                    --neo-button-border-hover          : 1px solid var(--devindex-spotlight-pill-active-border);
-                    --neo-button-color                 : var(--devindex-spotlight-pill-active-color);
-                    --neo-button-color-hover           : var(--devindex-spotlight-pill-active-color);
-                    --neo-button-glyph-color           : var(--devindex-spotlight-pill-active-icon-color);
-                    --neo-button-glyph-color-hover     : var(--devindex-spotlight-pill-active-icon-color);
-                    --neo-button-text-font-weight      : var(--neo-font-weight-semibold, 600);
                 }
             }
         }

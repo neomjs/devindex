@@ -28,6 +28,7 @@ import ControlsContainer          from '../../../../../apps/devindex/view/home/C
 import MainContainerController    from '../../../../../apps/devindex/view/home/MainContainerController.mjs';
 import MainContainerStateProvider from '../../../../../apps/devindex/view/home/MainContainerStateProvider.mjs';
 import ProfileContainer           from '../../../../../apps/devindex/view/home/ProfileContainer.mjs';
+import SavedViewsStore            from '../../../../../apps/devindex/store/SavedViews.mjs';
 import ViewportStateProvider      from '../../../../../apps/devindex/view/ViewportStateProvider.mjs';
 
 /**
@@ -35,7 +36,7 @@ import ViewportStateProvider      from '../../../../../apps/devindex/view/Viewpo
  * - `laciferin2024`: neither sponsorable nor hireable (`s` omitted, `h` omitted), commitRatio = 100%
  * - `jasperan`: sponsorable with 0 current sponsors (`s: 0`) AND hireable (`h: 1`), US, commitRatio = 50%
  * - `palewire`: sponsorable with 2 current sponsors (`s: 2`), NOT hireable, US, commitRatio = 40%
- * - `org-dev`: sponsorable with 1 sponsor (`s: 1`) AND hireable (`h: 1`), DE, commitRatio = 95% (filtered by organic <= 90)
+ * - `org-dev`: sponsorable with 1 sponsor (`s: 1`) AND hireable (`h: 1`), DE, commitRatio = 95% (filtered by <= 90%)
  * - `hire-only`: NOT sponsorable (`s: null`), hireable (`h: 1`), US, commitRatio = 30%
  */
 function createFixtures() {
@@ -49,21 +50,21 @@ function createFixtures() {
 }
 
 /**
- * @param {DevIndex.store.Contributors} store
- * @param {Boolean} active
+ * Creates an in-memory persistence adapter compatible with `DevIndex.store.SavedViews#storageAdapter`.
+ * @param {Object} [seed={}]
+ * @returns {{data: Map<String, String>, read: Function, write: Function}}
  */
-function setSponsorableFilter(store, active) {
-    const filter = store.getFilter('hasSponsors');
+function createMemoryStorage(seed={}) {
+    const data = new Map(Object.entries(seed));
 
-    filter.isUpdating = true;
-
-    try {
-        filter.set({
-            disabled: !active,
-            value   : active ? true : null
-        })
-    } finally {
-        filter.isUpdating = false
+    return {
+        data,
+        read(key) {
+            return data.has(key) ? data.get(key) : null
+        },
+        write(key, value) {
+            data.set(key, value)
+        }
     }
 }
 
@@ -80,8 +81,10 @@ class MockGrid extends Container {
     static config = {
         className: 'Test.Unit.DevIndex.SponsorSpotlightMockGrid',
         bind     : {
-            store: 'stores.contributors'
+            dataMode: data => data.dataMode,
+            store   : 'stores.contributors'
         },
+        dataMode : 'total',
         isLoading: false,
         store_   : null
     }
@@ -100,43 +103,125 @@ class MockGrid extends Container {
 
 MockGrid = Neo.setupClass(MockGrid);
 
-test.describe('DevIndex Sponsorable & Hireable Spotlight (#287)', () => {
-    test('Contributors.filterBySponsorable preserves 0-sponsor maintainers in Turbo Mode and hydrated records', () => {
+/**
+ * Builds a wired `ControlsContainer` + `MainContainerController` + `Contributors` + `SavedViews` harness.
+ * @param {Object} [options={}]
+ * @param {Object} [options.storageAdapter]
+ * @returns {Object}
+ */
+function createHomeHarness({storageAdapter = createMemoryStorage()} = {}) {
+    const origGetByPath = Neo.Main?.getByPath;
+    Neo.Main            = Neo.Main || {};
+    Neo.Main.getByPath  = async () => '';
+
+    const store = Neo.create(ContributorsStore, {
+        autoLoad        : false,
+        initialChunkSize: 0,
+        proxy           : null
+    });
+
+    store.add(createFixtures());
+
+    const savedViews = Neo.create(SavedViewsStore, {
+        storageAdapter
+    });
+
+    const root = Neo.create(Container, {
+        appName,
+        stateProvider: {
+            module: ViewportStateProvider,
+            stores: {
+                contributors: store,
+                savedViews
+            }
+        },
+        items: [{
+            module       : Container,
+            controller   : MainContainerController,
+            reference    : 'home-view',
+            stateProvider: MainContainerStateProvider,
+            items        : [{
+                module   : MockGrid,
+                reference: 'grid'
+            }, {
+                module   : ControlsContainer,
+                reference: 'controls'
+            }]
+        }]
+    });
+
+    const view       = root.getReference('home-view'),
+          controller = view.controller;
+
+    return {
+        controller,
+        root,
+        savedViews,
+        store,
+        storageAdapter,
+        cleanup() {
+            if (!root.isDestroyed) {
+                root.destroy()
+            }
+            if (!savedViews.isDestroyed) {
+                savedViews.destroy()
+            }
+            if (!store.isDestroyed) {
+                store.destroy()
+            }
+            if (origGetByPath === undefined) {
+                delete Neo.Main.getByPath
+            } else {
+                Neo.Main.getByPath = origGetByPath
+            }
+        }
+    }
+}
+
+test.describe('DevIndex Sponsorable & Hireable Filters and Profile CTA', () => {
+    test('Contributors.filterByHasSponsors switches by filter.disabled alone and preserves 0-sponsor maintainers in Turbo Mode and hydrated records', () => {
         const store = Neo.create(ContributorsStore, {
             autoLoad        : false,
             initialChunkSize: 0,
             proxy           : null
         });
 
+        let filterEvents = 0;
+        const onFilter   = () => { filterEvents++ };
+        store.on('filter', onFilter);
+
         try {
             const hasSponsorsFilter = store.getFilter('hasSponsors');
 
             expect(hasSponsorsFilter).toBeTruthy();
             expect(hasSponsorsFilter.disabled).toBe(true);
+            expect(hasSponsorsFilter.value).toBeNull();
             expect(hasSponsorsFilter.effective).toBe(false);
 
             store.add(createFixtures());
             expect(store.count).toBe(5);
             expect(store.allItems).toBeNull();
 
-            // Direct static helper assertions across raw POJOs, canonical POJOs, and hydrated records
-            expect(ContributorsStore.filterBySponsorable({item: {s: null}, value: null})).toBe(false);
-            expect(ContributorsStore.filterBySponsorable({item: {s: 0},    value: true})).toBe(false);
-            expect(ContributorsStore.filterBySponsorable({item: {s: 2},    value: true})).toBe(false);
-            expect(ContributorsStore.filterBySponsorable({item: {s: null}, value: true})).toBe(true);
-            expect(ContributorsStore.filterBySponsorable({item: {},        value: true})).toBe(true);
-            expect(ContributorsStore.filterBySponsorable({item: {hasSponsors: 0},    value: true})).toBe(false);
-            expect(ContributorsStore.filterBySponsorable({item: {hasSponsors: null}, value: true})).toBe(true);
+            // Direct static helper assertions across raw POJOs and canonical fields (no value parameter needed)
+            expect(ContributorsStore.filterByHasSponsors({item: {s: 0}})).toBe(false);
+            expect(ContributorsStore.filterByHasSponsors({item: {s: 2}})).toBe(false);
+            expect(ContributorsStore.filterByHasSponsors({item: {s: null}})).toBe(true);
+            expect(ContributorsStore.filterByHasSponsors({item: {}})).toBe(true);
+            expect(ContributorsStore.filterByHasSponsors({item: {hasSponsors: 0}})).toBe(false);
+            expect(ContributorsStore.filterByHasSponsors({item: {hasSponsors: null}})).toBe(true);
 
-            // Turbo Mode filtering (autoInitRecords: false) keeps s: 0, s: 2, s: 1 and excludes s: null / undefined
-            setSponsorableFilter(store, true);
+            // Enable solely via filter.disabled = false -> single filter event, value remains null
+            hasSponsorsFilter.disabled = false;
 
+            expect(filterEvents).toBe(1);
+            expect(hasSponsorsFilter.effective).toBe(true);
+            expect(hasSponsorsFilter.value).toBeNull();
             expect(store.count).toBe(3);
             expect(store._items.map(i => i.l)).toEqual(['jasperan', 'palewire', 'org-dev']);
             // Contextual ranks recalculated among sponsorable contributors (1..3)
             expect(store._items.map(i => i.rank)).toEqual([1, 2, 3]);
 
-            // Hydrate records via store.get() and re-apply filter to verify hydrated Record parity
+            // Hydrate records via store.get() and verify hydrated Record parity
             const hydratedRecords = store._items.map(item => store.get(item.l));
 
             expect(hydratedRecords.every(rec => rec.isRecord)).toBe(true);
@@ -144,21 +229,28 @@ test.describe('DevIndex Sponsorable & Hireable Spotlight (#287)', () => {
             expect(hydratedRecords[1].hasSponsors).toBe(2);
             expect(hydratedRecords[2].hasSponsors).toBe(1);
 
-            setSponsorableFilter(store, false);
+            // Disable solely via filter.disabled = true -> single filter event, global ranks restored
+            hasSponsorsFilter.disabled = true;
+
+            expect(filterEvents).toBe(2);
+            expect(hasSponsorsFilter.effective).toBe(false);
+            expect(hasSponsorsFilter.value).toBeNull();
             expect(store.count).toBe(5);
-            // Global ranks restored
             expect(store._items.map(i => i.rank)).toEqual([1, 2, 3, 4, 5]);
 
-            // Hydrate all 5 rows and filter again
+            // Hydrate all 5 rows and re-enable filter to confirm hydrated Record parity
             const allRecords = store._items.map(item => store.get(item.l));
             expect(allRecords[0].hasSponsors).toBeNull();
             expect(allRecords[4].hasSponsors).toBeNull();
 
-            setSponsorableFilter(store, true);
+            hasSponsorsFilter.disabled = false;
+
+            expect(filterEvents).toBe(3);
             expect(store.count).toBe(3);
             expect(store._items.map(rec => rec.login)).toEqual(['jasperan', 'palewire', 'org-dev']);
             expect(store._items.map(rec => rec.rank)).toEqual([1, 2, 3])
         } finally {
+            store.un('filter', onFilter);
             store.destroy()
         }
     });
@@ -174,7 +266,7 @@ test.describe('DevIndex Sponsorable & Hireable Spotlight (#287)', () => {
             store.add(createFixtures());
 
             // 1. hasSponsors alone -> jasperan (1), palewire (2), org-dev (3)
-            setSponsorableFilter(store, true);
+            store.getFilter('hasSponsors').disabled = false;
             expect(store._items.map(i => [i.l, i.rank])).toEqual([
                 ['jasperan', 1],
                 ['palewire', 2],
@@ -195,7 +287,7 @@ test.describe('DevIndex Sponsorable & Hireable Spotlight (#287)', () => {
                 ['org-dev',  2]
             ]);
 
-            // 4. Add commitRatio <= 90 (High-Consistency Organic) -> excludes org-dev (95%), keeps jasperan (50%) at rank 1
+            // 4. Add commitRatio <= 90 -> excludes org-dev (95%), keeps jasperan (50%) at rank 1
             store.getFilter('commitRatio').value = 90;
             expect(store._items.map(i => [i.l, i.rank])).toEqual([
                 ['jasperan', 1]
@@ -216,10 +308,10 @@ test.describe('DevIndex Sponsorable & Hireable Spotlight (#287)', () => {
             ]);
 
             // 7. Clearing all structural filters restores global initialRank
-            store.getFilter('login').value       = null;
-            store.getFilter('countryCode').value = null;
-            store.getFilter('commitRatio').value = null;
-            setSponsorableFilter(store, false);
+            store.getFilter('login').value          = null;
+            store.getFilter('countryCode').value    = null;
+            store.getFilter('commitRatio').value    = null;
+            store.getFilter('hasSponsors').disabled = true;
 
             expect(store._items.map(i => [i.l, i.rank])).toEqual([
                 ['laciferin2024', 1],
@@ -233,140 +325,138 @@ test.describe('DevIndex Sponsorable & Hireable Spotlight (#287)', () => {
         }
     });
 
-    test('MainContainerController syncs Spotlight quick-filter pills and legacy checkboxes bidirectionally from store SSOT', async () => {
-        const origGetByPath = Neo.Main?.getByPath;
-        Neo.Main            = Neo.Main || {};
-        Neo.Main.getByPath  = async () => '';
-
-        const store = Neo.create(ContributorsStore, {
-            autoLoad        : false,
-            initialChunkSize: 0,
-            proxy           : null
-        });
-
-        store.add(createFixtures());
-
-        const root = Neo.create(Container, {
-            appName,
-            stateProvider: ViewportStateProvider,
-            items        : [{
-                module       : Container,
-                controller   : MainContainerController,
-                reference    : 'home-view',
-                stateProvider: {
-                    module: MainContainerStateProvider,
-                    stores: {
-                        contributors: store
-                    }
-                },
-                items: [{
-                    module   : MockGrid,
-                    reference: 'grid'
-                }, {
-                    module   : ControlsContainer,
-                    reference: 'controls'
-                }]
-            }]
-        });
-
+    test('ControlsContainer exposes one Sponsorable Only checkbox in Filters routed through applyFilterChange without duplicate spotlight pills', async () => {
+        const harness    = createHomeHarness();
         let filterEvents = 0;
         const onFilter   = () => { filterEvents++ };
-        store.on('filter', onFilter);
+
+        harness.store.on('filter', onFilter);
 
         try {
-            const view               = root.getReference('home-view'),
-                  controller         = view.controller,
-                  sponsorablePill    = controller.getReference('spotlight-sponsorable'),
-                  hireablePill       = controller.getReference('spotlight-hireable'),
-                  organicPill        = controller.getReference('spotlight-organic'),
-                  hireableCheckbox   = controller.getReference('hireable-checkbox'),
-                  automationCheckbox = controller.getReference('hide-automation-checkbox');
+            const {controller, store}  = harness,
+                  sponsorsCheckbox     = controller.getReference('sponsors-checkbox'),
+                  hireableCheckbox     = controller.getReference('hireable-checkbox'),
+                  automationCheckbox   = controller.getReference('hide-automation-checkbox'),
+                  watchlistCheckbox    = controller.getReference('watchlist-only-checkbox'),
+                  hasSponsorsFilter    = store.getFilter('hasSponsors');
 
-            // Compatibility: legacy checkboxes keep exact labels for device-benchmark.mjs
+            // No duplicate Spotlight quick-filter pills remain
+            expect(controller.getReference('spotlight-sponsorable')).toBeNull();
+            expect(controller.getReference('spotlight-hireable')).toBeNull();
+            expect(controller.getReference('spotlight-organic')).toBeNull();
+
+            // Exact labels across all four filter checkboxes
             expect(hireableCheckbox.valueLabel).toBe('Hireable Only');
             expect(automationCheckbox.valueLabel).toBe('Hide Commit Ratio > 90%');
+            expect(watchlistCheckbox.valueLabel).toBe('Watchlist Only');
+            expect(sponsorsCheckbox.valueLabel).toBe('Sponsorable Only');
+            expect(sponsorsCheckbox.checked).toBe(false);
 
-            // Initial unpressed / unchecked state with accessible aria-pressed="false"
-            expect(sponsorablePill.pressed).toBe(false);
-            expect(sponsorablePill.vdom['aria-pressed']).toBe('false');
-            expect(hireablePill.pressed).toBe(false);
-            expect(hireablePill.vdom['aria-pressed']).toBe('false');
-            expect(organicPill.pressed).toBe(false);
-            expect(organicPill.vdom['aria-pressed']).toBe('false');
-            expect(hireableCheckbox.checked).toBe(false);
-            expect(automationCheckbox.checked).toBe(false);
-
-            // 1. Toggle Sponsorable Maintainers pill ON
-            await controller.onSpotlightToggle({component: sponsorablePill});
+            // 1. Check Sponsorable Only -> toggles filter.disabled alone with a single filter event
+            await controller.onSponsorsChange({value: true});
             expect(filterEvents).toBe(1);
-            expect(sponsorablePill.pressed).toBe(true);
-            expect(sponsorablePill.vdom['aria-pressed']).toBe('true');
-            expect(sponsorablePill.cls).toContain('pressed');
+            expect(hasSponsorsFilter.disabled).toBe(false);
+            expect(hasSponsorsFilter.value).toBeNull();
             expect(store._items.map(i => i.l)).toEqual(['jasperan', 'palewire', 'org-dev']);
 
-            // 2. Toggle Hireable Contributors pill ON -> syncs Hireable Only checkbox without re-entering handler
-            await controller.onSpotlightToggle({component: hireablePill});
+            // 2. Combine with Hireable Only and Hide Commit Ratio > 90%
+            await controller.onHireableChange({value: true});
             expect(filterEvents).toBe(2);
-            expect(hireablePill.pressed).toBe(true);
-            expect(hireablePill.vdom['aria-pressed']).toBe('true');
-            expect(hireableCheckbox.checked).toBe(true);
             expect(store._items.map(i => i.l)).toEqual(['jasperan', 'org-dev']);
 
-            // 3. Toggle High-Consistency Organic pill ON -> syncs Hide Commit Ratio > 90% checkbox
-            await controller.onSpotlightToggle({component: organicPill});
+            await controller.onHideAutomationChange({value: true});
             expect(filterEvents).toBe(3);
-            expect(organicPill.pressed).toBe(true);
-            expect(organicPill.vdom['aria-pressed']).toBe('true');
-            expect(automationCheckbox.checked).toBe(true);
             expect(store._items.map(i => i.l)).toEqual(['jasperan']);
 
-            // 4. Uncheck Hireable Only checkbox -> syncs Hireable Contributors pill OFF
-            await controller.onHireableChange({value: false});
+            // 3. Uncheck Sponsorable Only -> disables filter alone and keeps Hireable + Organic active
+            await controller.onSponsorsChange({value: false});
             expect(filterEvents).toBe(4);
-            expect(hireablePill.pressed).toBe(false);
-            expect(hireablePill.vdom['aria-pressed']).toBe('false');
-            expect(hireableCheckbox.checked).toBe(false);
-            expect(store._items.map(i => i.l)).toEqual(['jasperan', 'palewire']);
-
-            // 5. Uncheck Hide Commit Ratio > 90% checkbox -> syncs High-Consistency Organic pill OFF
-            await controller.onHideAutomationChange({value: false});
-            expect(filterEvents).toBe(5);
-            expect(organicPill.pressed).toBe(false);
-            expect(automationCheckbox.checked).toBe(false);
-            expect(store._items.map(i => i.l)).toEqual(['jasperan', 'palewire', 'org-dev']);
-
-            // 6. Toggle Sponsorable Maintainers pill OFF -> restores all 5 rows
-            await controller.onSpotlightToggle({component: sponsorablePill});
-            expect(filterEvents).toBe(6);
-            expect(sponsorablePill.pressed).toBe(false);
-            expect(sponsorablePill.vdom['aria-pressed']).toBe('false');
-            expect(store.count).toBe(5);
-
-            // 7. External/programmatic store filter mutation syncs BOTH pill and checkbox
-            store.getFilter('isHireable').value = true;
-            expect(hireablePill.pressed).toBe(true);
-            expect(hireableCheckbox.checked).toBe(true);
-
-            // 8. Controller destroy unsubscribes from store cleanly
-            root.destroy();
-            expect(() => {
-                store.getFilter('isHireable').value = null
-            }).not.toThrow()
+            expect(hasSponsorsFilter.disabled).toBe(true);
+            expect(hasSponsorsFilter.value).toBeNull();
+            expect(store._items.map(i => i.l)).toEqual(['jasperan', 'hire-only'])
         } finally {
-            store.un('filter', onFilter);
-            if (!root.isDestroyed) {
-                root.destroy()
-            }
-            store.destroy();
-            if (origGetByPath === undefined) {
-                delete Neo.Main.getByPath
-            } else {
-                Neo.Main.getByPath = origGetByPath
-            }
+            harness.store.un('filter', onFilter);
+            harness.cleanup()
         }
     });
 
-    test('ProfileContainer#updateRecord renders Sponsor CTA (including 0-sponsor) and Open-to-Work badge accurately', () => {
+    test('Sponsorable Only persists in SavedViews across reload, restores identical rows on apply, and remains schema-v1 backwards compatible', async () => {
+        const storage  = createMemoryStorage(),
+              sessionA = createHomeHarness({storageAdapter: storage});
+
+        let savedRows;
+
+        try {
+            const {controller, store} = sessionA;
+
+            // 1. Activate Sponsorable Only and verify filtered rows
+            await controller.onSponsorsChange({value: true});
+            savedRows = store._items.map(i => [i.l, i.rank]);
+            expect(savedRows).toEqual([
+                ['jasperan', 1],
+                ['palewire', 2],
+                ['org-dev',  3]
+            ]);
+
+            // 2. Save the current view as a named preset
+            const preset = controller.saveCurrentView('Sponsorable Maintainers');
+            expect(preset).toBeTruthy();
+            expect(preset.filters.hasSponsors).toBe(true);
+        } finally {
+            sessionA.cleanup()
+        }
+
+        // 3. Reload into a brand-new session sharing the same backing storage
+        const sessionB = createHomeHarness({storageAdapter: storage});
+
+        try {
+            const {controller, savedViews, store} = sessionB,
+                  sponsorsCheckbox                = controller.getReference('sponsors-checkbox'),
+                  hasSponsorsFilter               = store.getFilter('hasSponsors');
+
+            expect(await savedViews.loadFromStorage()).toBe(true);
+            expect(store.count).toBe(5);
+            expect(sponsorsCheckbox.checked).toBe(false);
+            expect(hasSponsorsFilter.disabled).toBe(true);
+
+            // 4. Apply the reloaded preset and assert identical sponsorable rows, ranks, filter, and checkbox state
+            const applied = controller.applyPreset('sponsorable-maintainers');
+            expect(applied).toBeTruthy();
+            expect(applied.filters.hasSponsors).toBe(true);
+            expect(hasSponsorsFilter.disabled).toBe(false);
+            expect(hasSponsorsFilter.value).toBeNull();
+            expect(sponsorsCheckbox.checked).toBe(true);
+            expect(controller.activePresetId).toBe('sponsorable-maintainers');
+            expect(store._items.map(i => [i.l, i.rank])).toEqual(savedRows);
+
+            // 5. Unchecking Sponsorable Only clears activePresetId; re-checking rematches the saved preset
+            await controller.onSponsorsChange({value: false});
+            expect(controller.activePresetId).toBeNull();
+            expect(store.count).toBe(5);
+
+            await controller.onSponsorsChange({value: true});
+            expect(controller.activePresetId).toBe('sponsorable-maintainers');
+            expect(store._items.map(i => [i.l, i.rank])).toEqual(savedRows);
+
+            // 6. Legacy schema-v1 preset omitting hasSponsors resets Sponsorable Only cleanly
+            controller.applyPreset({
+                dataMode     : 'total',
+                filters      : {countryCode: 'US'},
+                id           : 'legacy-us',
+                name         : 'Legacy US',
+                sortDirection: 'DESC',
+                sortProperty : 'totalContributions'
+            });
+
+            expect(hasSponsorsFilter.disabled).toBe(true);
+            expect(sponsorsCheckbox.checked).toBe(false);
+            expect(store._items.map(i => i.l)).toEqual(['jasperan', 'palewire', 'hire-only'])
+        } finally {
+            sessionB.cleanup()
+        }
+    });
+
+    test('ProfileContainer#updateRecord renders Sponsor CTA (including 0-sponsor) and Open-to-Work badge accurately alongside watchlist and compare actions', () => {
         const prevWorker = Neo.currentWorker;
 
         Neo.currentWorker = {
@@ -384,12 +474,16 @@ test.describe('DevIndex Sponsorable & Hireable Spotlight (#287)', () => {
             const content       = profile.profileContent,
                   hireableBadge = content.getReference('profile-hireable-badge'),
                   sponsorCta    = content.getReference('profile-sponsor-cta'),
+                  watchlistBtn  = content.getReference('profile-watchlist-button'),
+                  compareBtn    = content.getReference('profile-compare-button'),
                   details       = content.getReference('details-wrapper'),
                   placeholder   = content.getReference('placeholder');
 
-            // Starts hidden before any selection
+            // Starts hidden before any selection; watchlist and compare actions remain present
             expect(hireableBadge.hidden).toBe(true);
             expect(sponsorCta.hidden).toBe(true);
+            expect(watchlistBtn).toBeTruthy();
+            expect(compareBtn).toBeTruthy();
             expect(sponsorCta.vdom.tag).toBe('a');
             expect(sponsorCta.vdom.target).toBe('_blank');
             expect(sponsorCta.vdom.rel).toBe('noopener noreferrer');

@@ -51,44 +51,6 @@ class ControlsContainer extends Container {
                 layout: 'vbox',
 
                 items: [{
-                    ntype: 'label',
-                    cls  : ['devindex-spotlight-label'],
-                    text : 'Spotlight Quick-Filters'
-                }, {
-                    module: Container,
-                    cls   : ['devindex-spotlight-filters'],
-                    layout: {ntype: 'hbox', wrap: 'wrap'},
-                    width : 200,
-                    items : [{
-                        module         : Button,
-                        cls            : ['devindex-spotlight-pill', 'devindex-spotlight-sponsorable'],
-                        handler        : 'onSpotlightToggle',
-                        iconCls        : 'fa-regular fa-heart',
-                        pressed        : false,
-                        reference      : 'spotlight-sponsorable',
-                        spotlightFilter: 'hasSponsors',
-                        text           : 'Sponsorable Maintainers'
-                    }, {
-                        module         : Button,
-                        cls            : ['devindex-spotlight-pill', 'devindex-spotlight-hireable'],
-                        handler        : 'onSpotlightToggle',
-                        iconCls        : 'fa-solid fa-briefcase',
-                        pressed        : false,
-                        reference      : 'spotlight-hireable',
-                        spotlightFilter: 'isHireable',
-                        text           : 'Hireable Contributors'
-                    }, {
-                        module         : Button,
-                        ariaLabel      : 'High-Consistency Organic — exclude accounts with commit ratio above 90%',
-                        cls            : ['devindex-spotlight-pill', 'devindex-spotlight-organic'],
-                        handler        : 'onSpotlightToggle',
-                        iconCls        : 'fa-solid fa-seedling',
-                        pressed        : false,
-                        reference      : 'spotlight-organic',
-                        spotlightFilter: 'commitRatio',
-                        text           : 'High-Consistency Organic'
-                    }]
-                }, {
                     module        : Country,
                     clearable     : true,
                     forceSelection: true,
@@ -221,6 +183,16 @@ class ControlsContainer extends Container {
                     name      : 'watchlistOnly',
                     reference : 'watchlist-only-checkbox',
                     valueLabel: 'Watchlist Only',
+                    width     : 200
+                }, {
+                    module    : CheckBox,
+                    checked   : false,
+                    cls       : ['devindex-sponsors-filter'],
+                    hideLabel : true,
+                    listeners : {change: 'onSponsorsChange'},
+                    name      : 'hasSponsors',
+                    reference : 'sponsors-checkbox',
+                    valueLabel: 'Sponsorable Only',
                     width     : 200
                 }, {
                     ntype : 'container',

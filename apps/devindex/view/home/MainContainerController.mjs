@@ -6,11 +6,13 @@ import SavedViews    from '../../store/SavedViews.mjs';
 const
     controlSyncBindings = [
         ['login-field', 'login', false], ['name-field', 'name', false], ['bio-field', 'bio', false],
-        ['hireable-checkbox', 'isHireable', true], ['hide-automation-checkbox', 'commitRatio', true], ['watchlist-only-checkbox', 'watchlistOnly', true]
+        ['hireable-checkbox', 'isHireable', true], ['hide-automation-checkbox', 'commitRatio', true],
+        ['watchlist-only-checkbox', 'watchlistOnly', true], ['sponsors-checkbox', 'hasSponsors', true]
     ],
     dataModeRadioRefs   = {commits: 'data-mode-commits', private: 'data-mode-private', public: 'data-mode-public', total: 'data-mode-total'},
+    disabledOnlyFilters = new Set(['hasSponsors']),
     ecosystemFilters    = new Set(['organization', 'topRepo']),
-    filterProperties    = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name', 'organization', 'topRepo', 'watchlist'],
+    filterProperties    = ['bio', 'commitRatio', 'countryCode', 'hasSponsors', 'isHireable', 'login', 'name', 'organization', 'topRepo', 'watchlist'],
     scalarFilterFields  = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name'];
 
 /**
@@ -45,12 +47,6 @@ class MainContainerController extends Controller {
      */
     boundContributorsStore = null
     /**
-     * Retained reference to the contributors store bound in {@link #onComponentConstructed} for clean listener teardown.
-     * @member {Neo.data.Store|null} contributorsStore=null
-     * @protected
-     */
-    contributorsStore = null
-    /**
      * @member {Object|null} fieldFilterSequences=null
      * @protected
      */
@@ -79,13 +75,6 @@ class MainContainerController extends Controller {
      * @protected
      */
     syncingCountryField = false
-    /**
-     * Guards programmatic checkbox updates during {@link #syncFilterControls} so projecting store filter state never
-     * re-enters {@link #onHireableChange} or {@link #onHideAutomationChange}.
-     * @member {Boolean} syncingFilterControls=false
-     * @protected
-     */
-    syncingFilterControls = false
 
     /**
      * @summary Atomically applies a saved preset while invalidating any earlier pending async filter writes or URL reads.
@@ -120,7 +109,13 @@ class MainContainerController extends Controller {
                     if (!filter) continue;
                     filter.suspendEvents = true;
                     touched.push(filter);
-                    ecosystemFilters.has(prop) ? filter.set({disabled: !filters[prop], value: filters[prop]}) : (filter.value = filters[prop])
+                    if (disabledOnlyFilters.has(prop)) {
+                        filter.disabled = !filters[prop]
+                    } else if (ecosystemFilters.has(prop)) {
+                        filter.set({disabled: !filters[prop], value: filters[prop]})
+                    } else {
+                        filter.value = filters[prop]
+                    }
                 }
                 store.setWatchlistFilter?.(filters.watchlistOnly ? new Set(savedViews?.watchlist || []) : null, {silent: true});
                 touched.forEach(filter => { filter.suspendEvents = false });
@@ -186,10 +181,12 @@ class MainContainerController extends Controller {
             store        = grid?.store,
             stateMode    = me.component?.getStateProvider ? me.getState('dataMode') : (me.component ? null : me.getState?.('dataMode')),
             activeSorter = store?.sorters?.[0],
-            orgFilter    = store?.getFilter?.('organization'),
-            repoFilter   = store?.getFilter?.('topRepo'),
-            watchFilter  = store?.getFilter?.('watchlist'),
-            rawFilters   = {
+            orgFilter      = store?.getFilter?.('organization'),
+            repoFilter     = store?.getFilter?.('topRepo'),
+            sponsorsFilter = store?.getFilter?.('hasSponsors'),
+            watchFilter    = store?.getFilter?.('watchlist'),
+            rawFilters     = {
+                hasSponsors  : Boolean(sponsorsFilter && !sponsorsFilter.disabled),
                 organization : orgFilter  && !orgFilter.disabled  ? (orgFilter.value  || null) : null,
                 topRepo      : repoFilter && !repoFilter.disabled ? (repoFilter.value || null) : null,
                 watchlistOnly: Boolean(watchFilter && !watchFilter.disabled)
@@ -211,8 +208,6 @@ class MainContainerController extends Controller {
      */
     destroy(...args) {
         let me = this;
-        me.contributorsStore?.un?.('filter', me.syncFilterControls, me);
-        me.contributorsStore = null;
         me.bindContributorsStore?.(null);
         me.getSavedViewsStore?.()?.un?.({
             hydrated       : me.onSavedViewsHydrated,
@@ -293,11 +288,6 @@ class MainContainerController extends Controller {
             savedViews = me.getSavedViewsStore?.();
         grid?.view?.on('select', me.onGridSelect, me);
         me.bindContributorsStore?.(store);
-        if (store && me.syncFilterControls) {
-            me.contributorsStore = store;
-            store.on('filter', me.syncFilterControls, me)
-        }
-        me.syncFilterControls?.();
         me.getReference('controls-tab-container')?.on('activeIndexChange', me.onControlsTabChange, me);
         if (savedViews) {
             savedViews.on({
@@ -417,7 +407,7 @@ class MainContainerController extends Controller {
      * @returns {Promise<void>}
      */
     async onHideAutomationChange(data) {
-        !this.syncingControls && !this.syncingFilterControls && await MainContainerController.applyFilterChange({controller: this, property: 'commitRatio', value: data.value ? 90 : null})
+        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'commitRatio', value: data.value ? 90 : null})
     }
 
     /**
@@ -426,7 +416,7 @@ class MainContainerController extends Controller {
      * @returns {Promise<void>}
      */
     async onHireableChange(data) {
-        !this.syncingControls && !this.syncingFilterControls && await MainContainerController.applyFilterChange({controller: this, property: 'isHireable', value: data.value ? true : null})
+        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'isHireable', value: data.value ? true : null})
     }
 
     /**
@@ -509,51 +499,12 @@ class MainContainerController extends Controller {
     }
 
     /**
-     * @summary Toggles one of the Spotlight quick-filters (`hasSponsors`, `isHireable`, or `commitRatio`) on the
-     * Contributors store while preserving the first-filtering load mask UX.
-     * @param {Object} data Button click payload whose `component.spotlightFilter` identifies the target filter.
+     * @summary Toggles the `hasSponsors` filter through the shared sequence-guarded runner.
+     * @param {Object} data CheckBox change payload.
+     * @returns {Promise<void>}
      */
-    async onSpotlightToggle(data) {
-        let me         = this,
-            filterName = data?.component?.spotlightFilter,
-            grid       = me.getReference('grid'),
-            store      = grid?.store,
-            filter     = filterName ? store?.getFilter(filterName) : null;
-
-        if (!filter) {
-            return
-        }
-
-        if (me.firstFiltering) {
-            me.firstFiltering = false;
-            grid.isLoading    = 'Is Loading';
-            await me.timeout(5)
-        }
-
-        if (me.isDestroyed) {
-            return
-        }
-
-        if (filterName === 'hasSponsors') {
-            let nextActive = !(!filter.disabled && filter.value === true);
-
-            filter.isUpdating = true;
-
-            try {
-                filter.set({
-                    disabled: !nextActive,
-                    value   : nextActive ? true : null
-                })
-            } finally {
-                filter.isUpdating = false
-            }
-        } else if (filterName === 'isHireable') {
-            filter.value = filter.value === true ? null : true
-        } else if (filterName === 'commitRatio') {
-            filter.value = filter.value != null ? null : 90
-        }
-
-        grid.isLoading = false
+    async onSponsorsChange(data) {
+        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'hasSponsors', value: Boolean(data.value)})
     }
 
     /**
@@ -688,52 +639,6 @@ class MainContainerController extends Controller {
     }
 
     /**
-     * @summary Projects live `hasSponsors`, `isHireable`, and `commitRatio` filter states from `Contributors`
-     * onto both the Spotlight quick-filter pills and the legacy filter checkboxes without re-entering handlers.
-     */
-    syncFilterControls() {
-        let me                 = this,
-            store              = me.contributorsStore || me.getReference('grid')?.store,
-            hasSponsorsFilter  = store?.getFilter('hasSponsors'),
-            isHireableFilter   = store?.getFilter('isHireable'),
-            commitRatioFilter  = store?.getFilter('commitRatio'),
-            sponsorableActive  = Boolean(hasSponsorsFilter && !hasSponsorsFilter.disabled && hasSponsorsFilter.value === true),
-            hireableActive     = Boolean(isHireableFilter  && !isHireableFilter.disabled  && isHireableFilter.value  === true),
-            organicActive      = Boolean(commitRatioFilter && !commitRatioFilter.disabled && commitRatioFilter.value != null),
-            sponsorablePill    = me.getReference('spotlight-sponsorable'),
-            hireablePill       = me.getReference('spotlight-hireable'),
-            organicPill        = me.getReference('spotlight-organic'),
-            hireableCheckbox   = me.getReference('hireable-checkbox'),
-            automationCheckbox = me.getReference('hide-automation-checkbox');
-
-        if (sponsorablePill) {
-            sponsorablePill.pressed = sponsorableActive
-        }
-
-        if (hireablePill) {
-            hireablePill.pressed = hireableActive
-        }
-
-        if (organicPill) {
-            organicPill.pressed = organicActive
-        }
-
-        me.syncingFilterControls = true;
-
-        try {
-            if (hireableCheckbox && hireableCheckbox.checked !== hireableActive) {
-                hireableCheckbox.checked = hireableActive
-            }
-
-            if (automationCheckbox && automationCheckbox.checked !== organicActive) {
-                automationCheckbox.checked = organicActive
-            }
-        } finally {
-            me.syncingFilterControls = false
-        }
-    }
-
-    /**
      * @summary Projects saved presets from `SavedViews` into compact apply/delete rows in `ControlsContainer`.
      * @protected
      */
@@ -779,7 +684,7 @@ class MainContainerController extends Controller {
      * @param {Object} data            Filter execution payload.
      * @param {Object} data.controller Controller or prototype-call stand-in instance.
      * @param {String} data.property   Store filter property name.
-     * @param {*}      data.value      Filter value to apply (`Boolean` when `property === 'watchlist'`).
+     * @param {*}      data.value      Filter value to apply (`Boolean` for `'watchlist'` and disabled-only filters).
      * @returns {Promise<void>}
      * @static
      */
@@ -796,9 +701,13 @@ class MainContainerController extends Controller {
             await controller.timeout(5)
         }
         if (controller.isDestroyed || (controller.presetSequence || 0) > seq || controller.fieldFilterSequences?.[property] !== seq) return;
-        property === 'watchlist'
-            ? grid.store.setWatchlistFilter?.(value ? new Set(controller.getSavedViewsStore?.()?.watchlist || []) : null)
-            : (grid.store.getFilter(property).value = value);
+        if (property === 'watchlist') {
+            grid.store.setWatchlistFilter?.(value ? new Set(controller.getSavedViewsStore?.()?.watchlist || []) : null)
+        } else if (disabledOnlyFilters.has(property)) {
+            grid.store.getFilter(property).disabled = !value
+        } else {
+            grid.store.getFilter(property).value = value
+        }
         grid.isLoading = false
     }
 

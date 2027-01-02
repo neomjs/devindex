@@ -2,7 +2,7 @@ import SavedView from '../model/SavedView.mjs';
 import Store     from '../../../node_modules/neo.mjs/src/data/Store.mjs';
 
 const
-    allFilterKeys        = ['bio', 'commitRatio', 'countryCode', 'isHireable', 'login', 'name', 'organization', 'topRepo', 'watchlistOnly'],
+    allFilterKeys        = ['bio', 'commitRatio', 'countryCode', 'hasSponsors', 'isHireable', 'login', 'name', 'organization', 'topRepo', 'watchlistOnly'],
     currentSchemaVersion = 1,
     defaultSortByMode    = {commits: 'totalCommits', private: 'totalPrivateContributions', public: 'totalPublicContributions', total: 'totalContributions'},
     textFilterKeys       = ['bio', 'login', 'name', 'topRepo'],
@@ -354,6 +354,7 @@ class SavedViews extends Store {
             out = {
                 commitRatio  : typeof src.commitRatio === 'number' && Number.isFinite(src.commitRatio) && src.commitRatio > 0 ? src.commitRatio : null,
                 countryCode  : typeof src.countryCode === 'string' && src.countryCode.trim() ? src.countryCode.trim().toUpperCase() : null,
+                hasSponsors  : Boolean(src.hasSponsors),
                 isHireable   : src.isHireable === true ? true : null,
                 organization : typeof org === 'string' && org.trim() ? org.trim() : null,
                 watchlistOnly: Boolean(src.watchlistOnly)

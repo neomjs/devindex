@@ -1,9 +1,10 @@
-import Button         from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import CompareService from '../compare/CompareService.mjs';
-import Container      from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import Image          from '../../../../node_modules/neo.mjs/src/component/Image.mjs';
-import Popout         from '../../../../node_modules/neo.mjs/src/plugin/Popout.mjs';
-import VDomUtil       from '../../../../node_modules/neo.mjs/src/util/VDom.mjs';
+import Button           from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import CompareService   from '../compare/CompareService.mjs';
+import Container        from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import Image            from '../../../../node_modules/neo.mjs/src/component/Image.mjs';
+import PermalinkService from './PermalinkService.mjs';
+import Popout           from '../../../../node_modules/neo.mjs/src/plugin/Popout.mjs';
+import VDomUtil         from '../../../../node_modules/neo.mjs/src/util/VDom.mjs';
 
 /**
  * @summary Displays the currently selected contributor's profile details and supports detaching the live profile
@@ -130,6 +131,49 @@ class ProfileContainer extends Container {
                 layout              : {ntype: 'vbox', align: 'stretch'},
                 reference           : 'profile-content',
                 items               : [{
+                    ntype    : 'container',
+                    cls      : ['profile-unknown-notice'],
+                    hidden   : true,
+                    layout   : {ntype: 'vbox', align: 'stretch'},
+                    reference: 'unknown-user-notice',
+                    role     : 'status',
+                    vdom     : {'aria-live': 'polite', cn: []},
+                    items    : [{
+                        ntype : 'container',
+                        cls   : ['profile-unknown-notice-header'],
+                        layout: {ntype: 'hbox', align: 'start'},
+                        items : [{
+                            ntype    : 'component',
+                            cls      : ['profile-unknown-notice-text'],
+                            flex     : 1,
+                            reference: 'unknown-user-text',
+                            tag      : 'p',
+                            text     : ''
+                        }, {
+                            module   : Button,
+                            ariaLabel: 'Dismiss developer not found notice',
+                            cls      : ['profile-unknown-notice-dismiss'],
+                            flex     : 'none',
+                            iconCls  : 'fa-solid fa-xmark',
+                            reference: 'unknown-user-dismiss',
+                            ui       : 'ghost'
+                        }]
+                    }, {
+                        ntype    : 'component',
+                        cls      : ['profile-unknown-notice-link-wrapper'],
+                        reference: 'unknown-user-link',
+                        vdom     : {
+                            cn: [{
+                                tag   : 'a',
+                                cls   : ['profile-unknown-notice-link'],
+                                href  : 'https://github.com/neomjs/devindex-opt-in',
+                                rel   : 'noopener noreferrer',
+                                target: '_blank',
+                                text  : 'Request inclusion via devindex-opt-in'
+                            }]
+                        }
+                    }]
+                }, {
                     ntype    : 'component',
                     tag      : 'div',
                     reference: 'placeholder',
@@ -205,7 +249,23 @@ class ProfileContainer extends Container {
                             reference: 'profile-compare-button',
                             text     : 'Add to Compare',
                             ui       : 'secondary'
+                        }, {
+                            module   : Button,
+                            ariaLabel: 'Copy canonical profile link',
+                            cls      : ['profile-copy-link-button'],
+                            disabled : true,
+                            iconCls  : 'fa-solid fa-link',
+                            reference: 'profile-copy-link-button',
+                            text     : 'Copy Profile Link',
+                            ui       : 'secondary'
                         }]
+                    }, {
+                        ntype    : 'component',
+                        cls      : ['profile-copy-status'],
+                        reference: 'profile-copy-status',
+                        role     : 'status',
+                        tag      : 'div',
+                        vdom     : {'aria-live': 'polite'}
                     }, {
                         ntype    : 'component',
                         tag      : 'div',
@@ -247,6 +307,12 @@ class ProfileContainer extends Container {
         watchlistLogins_: []
     }
 
+    /**
+     * @summary Monotonic token preventing overlapping copy-feedback resets when the Copy button is clicked repeatedly.
+     * @member {Number} copyFeedbackToken=0
+     * @protected
+     */
+    copyFeedbackToken = 0
     /**
      * @summary Latest contributor record applied to this profile panel.
      * @member {Object|null} currentRecord=null
@@ -416,10 +482,33 @@ class ProfileContainer extends Container {
     }
 
     /**
+     * @summary Resolves the main DevIndex window's URL for constructing canonical profile permalinks
+     * even while this panel's content is detached in a secondary pop-out window.
+     * @returns {String}
+     */
+    getShareBaseUrl() {
+        let config = Neo.windowConfigs?.[this.windowId] || Neo.config;
+
+        return config?.url?.href || config?.url?.base || ''
+    }
+
+    /**
      * @summary Hides the inline popup-blocked notice.
      */
     hidePopupBlockedNotice() {
         let notice = this.getReference('popup-blocked-notice');
+
+        if (notice) {
+            notice.hidden = true
+        }
+    }
+
+    /**
+     * @summary Hides the neutral unknown-developer notice.
+     */
+    hideUnknownUserNotice() {
+        let content = this.profileContent || this.getReference('profile-content'),
+            notice  = content?.getReference('unknown-user-notice');
 
         if (notice) {
             notice.hidden = true
@@ -442,7 +531,7 @@ class ProfileContainer extends Container {
     }
 
     /**
-     * @summary Caches the live content subtree, binds compare/pop-out/re-attach actions, and attaches
+     * @summary Caches the live content subtree, binds compare/share/pop-out/re-attach actions, and attaches
      * {@link Neo.plugin.Popout} when running inside a SharedWorker.
      */
     onConstructed() {
@@ -453,11 +542,13 @@ class ProfileContainer extends Container {
             popoutBtn   = me.getReference('popout-button'),
             reattachBtn = me.getReference('reattach-button'),
             dismissBtn  = me.getReference('popup-blocked-dismiss'),
-            compareBtn, watchlistBtn;
+            compareBtn, copyBtn, unknownDismissBtn, watchlistBtn;
 
         me.profileContent = me.getReference('profile-content');
         me.popoutHost     = me.getReference('profile-popout-host');
         compareBtn        = me.profileContent?.getReference('profile-compare-button');
+        copyBtn           = me.profileContent?.getReference('profile-copy-link-button');
+        unknownDismissBtn = me.profileContent?.getReference('unknown-user-dismiss');
         watchlistBtn      = me.profileContent?.getReference('profile-watchlist-button');
 
         if (compareBtn) {
@@ -474,6 +565,21 @@ class ProfileContainer extends Container {
                 handlerScope: me
             });
             me.syncWatchlistButton()
+        }
+
+        if (copyBtn) {
+            copyBtn.set({
+                handler     : 'onCopyProfileLinkClick',
+                handlerScope: me
+            });
+            me.syncCopyLinkButton()
+        }
+
+        if (unknownDismissBtn) {
+            unknownDismissBtn.set({
+                handler     : 'onUnknownUserDismissClick',
+                handlerScope: me
+            })
         }
 
         if (popoutBtn) {
@@ -507,6 +613,62 @@ class ProfileContainer extends Container {
     }
 
     /**
+     * @summary Copies the canonical `#/home?user=<login>` permalink for `currentRecord` via the main-thread
+     * Clipboard API bridge and announces accessible confirmation feedback.
+     * @returns {Promise<Boolean>}
+     */
+    async onCopyProfileLinkClick() {
+        let me    = this,
+            login = me.currentRecord?.login;
+
+        if (!login) {
+            return false
+        }
+
+        let content        = me.profileContent || me.getReference('profile-content'),
+            btn            = content?.getReference('profile-copy-link-button'),
+            status         = content?.getReference('profile-copy-status'),
+            url            = PermalinkService.buildShareUrl({baseUrl: me.getShareBaseUrl(), state: {user: login}}),
+            targetWindowId = me.isPoppedOut ? (content?.windowId || me.windowId) : me.windowId,
+            token          = ++me.copyFeedbackToken,
+            copied         = false;
+
+        try {
+            copied = Boolean(await Neo.main.DomAccess?.writeClipboardText?.({
+                text    : url,
+                windowId: targetWindowId
+            }))
+        } catch {
+            copied = false
+        }
+
+        if (me.isDestroyed || me.copyFeedbackToken !== token) {
+            return copied
+        }
+
+        if (copied) {
+            btn?.set({
+                iconCls: 'fa-solid fa-check',
+                text   : 'Copied!'
+            });
+
+            if (status) {
+                status.text = 'Copied! Profile link copied to clipboard.'
+            }
+        } else if (status) {
+            status.text = 'Could not copy profile link.'
+        }
+
+        await me.timeout(2000);
+
+        if (!me.isDestroyed && me.copyFeedbackToken === token) {
+            me.syncCopyLinkButton()
+        }
+
+        return copied
+    }
+
+    /**
      * @summary Marks the profile docked again once {@link Neo.plugin.Popout} restores its items to Window 1.
      * @protected
      */
@@ -520,6 +682,17 @@ class ProfileContainer extends Container {
      */
     onPopout() {
         this.isPoppedOut = true
+    }
+
+    /**
+     * @summary Dismisses the neutral unknown-developer notice and clears any stale `user` permalink state.
+     * @protected
+     */
+    onUnknownUserDismissClick() {
+        let me = this;
+
+        me.hideUnknownUserNotice();
+        me.getController?.()?.onUnknownUserNoticeDismissed?.()
     }
 
     /**
@@ -587,6 +760,29 @@ class ProfileContainer extends Container {
     }
 
     /**
+     * @summary Displays a neutral, dismissible notice when a deep-linked login is not present in the top 50,000 index,
+     * without inferring or exposing opt-out status.
+     * @param {String} login Requested GitHub login.
+     */
+    showUnknownUserNotice(login) {
+        let me      = this,
+            content = me.profileContent || me.getReference('profile-content'),
+            notice  = content?.getReference('unknown-user-notice'),
+            text    = content?.getReference('unknown-user-text'),
+            cleaned = PermalinkService.normalizeLogin(login);
+
+        if (!notice || !cleaned) {
+            return
+        }
+
+        if (text) {
+            text.text = `@${cleaned} is not currently in the top 50,000 indexed developers.`
+        }
+
+        notice.hidden = false
+    }
+
+    /**
      * @summary Updates the "Add to Compare" button label, icon, pressed state, and capacity lock for `currentRecord`.
      * @protected
      */
@@ -640,6 +836,31 @@ class ProfileContainer extends Container {
                 pressed  : false,
                 text     : 'Add to Compare'
             })
+        }
+    }
+
+    /**
+     * @summary Updates the "Copy Profile Link" button enabled state, accessible label, and default caption for `currentRecord`.
+     * @protected
+     */
+    syncCopyLinkButton() {
+        let me      = this,
+            content = me.profileContent || me.getReference('profile-content'),
+            btn     = content?.getReference('profile-copy-link-button'),
+            status  = content?.getReference('profile-copy-status'),
+            login   = me.currentRecord?.login || '';
+
+        if (btn) {
+            btn.set({
+                ariaLabel: login ? `Copy canonical profile link for @${login}` : 'Copy canonical profile link',
+                disabled : !login,
+                iconCls  : 'fa-solid fa-link',
+                text     : 'Copy Profile Link'
+            })
+        }
+
+        if (status) {
+            status.text = ''
         }
     }
 
@@ -710,8 +931,14 @@ class ProfileContainer extends Container {
             vdom, avatar, name, login;
 
         me.currentRecord = record || null;
+        me.copyFeedbackToken++;
         me.syncCompareButton();
         me.syncWatchlistButton();
+        me.syncCopyLinkButton();
+
+        if (record) {
+            me.hideUnknownUserNotice()
+        }
 
         if (!content || !wrapper || !holder || !header) {
             return

@@ -178,7 +178,8 @@ test.describe('DevIndex Watchlist & Saved Filter Presets', () => {
         await expect(savedPresetBtn).toBeVisible();
         await expect(savedPresetBtn).toHaveAttribute('aria-pressed', 'true');
 
-        // 4. Online reload: verify BOTH bookmarks and saved presets survive cleanly
+        // 4. Online reload at clean /apps/devindex/: verify BOTH bookmarks and saved presets survive cleanly
+        await page.goto('/apps/devindex/');
         await page.reload();
         await waitForGridReady(page);
 
@@ -200,6 +201,11 @@ test.describe('DevIndex Watchlist & Saved Filter Presets', () => {
         const offlineServerRequests = [];
         const requestListener       = req => {
             const url = req.url();
+
+            // Chromium speculatively revalidates <link rel="icon"> on same-document history.replaceState permalink updates
+            if (url.endsWith('/neo_logo_favicon.svg')) {
+                return
+            }
 
             if (url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:')) {
                 offlineServerRequests.push(url)
@@ -335,6 +341,8 @@ test.describe('DevIndex Watchlist & Saved Filter Presets', () => {
         await presetInput.fill('Other');
         await saveBtn.click();
         await expect(applyButtons).toHaveCount(3);
+        await expect(applyButtons.filter({hasText: /^Other$/})).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('.devindex-saved-views-status')).toContainText('Saved "Other".');
 
         // 6. Reload and confirm all three presets survive in DOM and localStorage with distinct data modes
         await page.reload();

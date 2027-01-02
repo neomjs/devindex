@@ -223,6 +223,21 @@
         }
     }
 
+    .controls-copy-view-button {
+        box-sizing: border-box;
+        margin-top: 1em;
+    }
+
+    .controls-copy-status {
+        color      : var(--neo-color-text-subtle);
+        font-size  : 0.85em;
+        line-height: 1.3;
+        margin-top : var(--neo-space-1, 4px);
+        min-height : 1.1em;
+        text-align : center;
+        width      : 200px;
+    }
+
     &.neo-expanded {
         right: 0;
 

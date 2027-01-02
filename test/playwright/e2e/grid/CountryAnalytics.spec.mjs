@@ -236,7 +236,7 @@ test.describe('DevIndex Country & Region Analytics E2E', () => {
 
             // Click Germany -> filters /home to DE and syncs country-field to 'germany'
             await analyticsGrid.locator('.neo-grid-row', {hasText: 'Germany'}).first().click();
-            await expect(page).toHaveURL(/#\/home$/);
+            await expect(page).toHaveURL(/#\/home\?country=DE$/);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${NUMBER_FORMATTER.format(DATASET_STATS.de)}`, {timeout: 15000});
 
             const toggleButton = page.getByRole('button', {name: 'Toggle Search & Settings panel'});
@@ -253,7 +253,7 @@ test.describe('DevIndex Country & Region Analytics E2E', () => {
             const wiRow = await scrollToCountryRow(analyticsGrid, 'WI');
             await wiRow.click();
 
-            await expect(page).toHaveURL(/#\/home$/);
+            await expect(page).toHaveURL(/#\/home\?country=WI$/);
             await expect(visibleRowsLabel).toHaveText(`Visible Rows: ${NUMBER_FORMATTER.format(DATASET_STATS.wi)}`, {timeout: 15000});
             await expect(countryInput).toHaveValue('', {timeout: 10000});
 
@@ -308,7 +308,7 @@ test.describe('DevIndex Country & Region Analytics E2E', () => {
             // Click United States -> lazy-mounts /home already filtered to US with real StatusToolbar count and no stuck streaming UI
             await analyticsGrid.locator('.neo-grid-row', {hasText: 'United States'}).first().click();
 
-            await expect(page).toHaveURL(/#\/home$/);
+            await expect(page).toHaveURL(/#\/home\?country=US$/);
             await expect(page.locator('.devindex-grid-container .neo-grid-row').first()).toBeVisible({timeout: 15000});
 
             const visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/});
@@ -409,7 +409,7 @@ test.describe('DevIndex Country & Region Analytics E2E', () => {
             // Click United States -> Home must show US (not Germany's ?country=de from URL)
             await analyticsGrid.locator('.neo-grid-row', {hasText: 'United States'}).first().click();
 
-            await expect(page).toHaveURL(/#\/home$/);
+            await expect(page).toHaveURL(/#\/home\?country=US$/);
             await expect(page.locator('.devindex-grid-container .neo-grid-row').first()).toBeVisible({timeout: 15000});
 
             const visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/});

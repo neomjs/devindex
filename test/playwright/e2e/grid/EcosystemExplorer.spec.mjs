@@ -197,7 +197,7 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
                   expectedOrgN  = datasetStats.orgCounts.get(firstOrgLogin.toLowerCase()).count;
 
             await firstOrgBtn.click();
-            await expect(page).toHaveURL(/#\/home$/);
+            await expect(page).toHaveURL(new RegExp(`#/home\\?org=${encodeURIComponent(firstOrgLogin)}$`, 'i'));
 
             const filterToolbar    = page.locator('.devindex-active-filter-toolbar'),
                   visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/});
@@ -434,7 +434,7 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
 
             // Press Enter -> activates organization filter & navigates to /home
             await page.keyboard.press('Enter');
-            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+            await expect(page).toHaveURL(new RegExp(`#/home\\?org=${encodeURIComponent(focusedOrgLogin)}$`, 'i'), {timeout: 15000});
 
             const filterToolbar    = page.locator('.devindex-active-filter-toolbar'),
                   visibleRowsLabel = page.locator('.devindex-status-toolbar .neo-label', {hasText: /^Visible Rows:/}),
@@ -477,7 +477,7 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
 
             // Press Space -> activates topRepo filter & navigates to /home
             await page.keyboard.press('Space');
-            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+            await expect(page).toHaveURL(new RegExp(`#/home\\?repo=${encodeURIComponent(focusedRepoSlug)}$`, 'i'), {timeout: 15000});
 
             const expectedRepoCount = datasetStats.repoCounts.get(focusedRepoSlug.toLowerCase()).count;
             await expect(filterToolbar.getByRole('button', {name: `Clear top repository filter: ${focusedRepoSlug}`})).toBeVisible({timeout: 15000});
@@ -548,7 +548,7 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
 
             // AC-1: Press Enter -> /home opens filtered by org AND focus lands on organization-filter-pill (never Join Discord)
             await page.keyboard.press('Enter');
-            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+            await expect(page).toHaveURL(new RegExp(`#/home\\?org=${encodeURIComponent(focusedOrgLogin)}$`, 'i'), {timeout: 15000});
 
             const filterToolbar    = page.locator('.devindex-active-filter-toolbar'),
                   orgPill          = filterToolbar.getByRole('button', {name: `Clear organization filter: ${focusedOrgLogin}`}),
@@ -615,7 +615,7 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
             expect(sortedOrgLogin, 'Tab must reach the 2nd sorted organization button').toBeTruthy();
 
             await page.keyboard.press('Enter');
-            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+            await expect(page).toHaveURL(new RegExp(`#/home\\?org=${encodeURIComponent(sortedOrgLogin)}$`, 'i'), {timeout: 15000});
 
             const sortedOrgPill = filterToolbar.getByRole('button', {name: `Clear organization filter: ${sortedOrgLogin}`});
             await expect(sortedOrgPill).toBeVisible({timeout: 15000});
@@ -678,7 +678,7 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
 
             // Press Space -> /home opens filtered by topRepo AND focus lands on top-repo-filter-pill
             await page.keyboard.press('Space');
-            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+            await expect(page).toHaveURL(new RegExp(`#/home\\?repo=${encodeURIComponent(sortedRepoSlug)}$`, 'i'), {timeout: 15000});
 
             const repoPill          = filterToolbar.getByRole('button', {name: `Clear top repository filter: ${sortedRepoSlug}`}),
                   expectedRepoCount = datasetStats.repoCounts.get(sortedRepoSlug.toLowerCase()).count;
@@ -732,7 +732,7 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
                   firstOrgLogin = (await firstOrgBtn.locator('.devindex-eco-org-login').textContent()).trim();
 
             await firstOrgBtn.click();
-            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+            await expect(page).toHaveURL(new RegExp(`#/home\\?org=${encodeURIComponent(firstOrgLogin)}$`, 'i'), {timeout: 15000});
 
             const filterToolbar = page.locator('.devindex-active-filter-toolbar'),
                   orgPill       = filterToolbar.getByRole('button', {name: `Clear organization filter: ${firstOrgLogin}`});
@@ -753,7 +753,7 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
             // 3. Even after a keyboard filter activation, returning to /ecosystem via MOUSE click does NOT steal focus onto a grid row
             await orgsGrid.locator('button.devindex-eco-filter-trigger').first().focus();
             await page.keyboard.press('Enter');
-            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+            await expect(page).toHaveURL(new RegExp(`#/home\\?org=${encodeURIComponent(firstOrgLogin)}$`, 'i'), {timeout: 15000});
             await expect(orgPill).toBeFocused({timeout: 10000});
 
             await page.getByRole('link', {exact: true, name: 'Ecosystem'}).click();
@@ -850,7 +850,7 @@ test.describe('DevIndex Ecosystem Explorer E2E', () => {
 
             await firstOrgBtn.focus();
             await page.keyboard.press('Enter');
-            await expect(page).toHaveURL(/#\/home$/, {timeout: 15000});
+            await expect(page).toHaveURL(new RegExp(`#/home\\?org=${encodeURIComponent(firstOrgLogin)}$`, 'i'), {timeout: 15000});
 
             const orgPill = page.locator('.devindex-active-filter-toolbar').getByRole('button', {
                 name: `Clear organization filter: ${firstOrgLogin}`

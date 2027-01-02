@@ -10,8 +10,8 @@ import TabContainer   from '../../../../node_modules/neo.mjs/src/tab/Container.m
 import TextArea       from '../../../../node_modules/neo.mjs/src/form/field/TextArea.mjs';
 
 /**
- * @summary Collapsible right-hand drawer providing search filters, data-mode selectors, watchlist and saved-view
- * preset controls, contributor profile inspection, and grid performance settings.
+ * @summary Collapsible right-hand drawer providing search filters, data-mode selectors, view-link sharing,
+ * watchlist and saved-view preset controls, contributor profile inspection, and grid performance settings.
  *
  * @class DevIndex.view.home.ControlsContainer
  * @extends Neo.container.Base
@@ -164,6 +164,15 @@ class ControlsContainer extends Container {
                     module    : CheckBox,
                     checked   : false,
                     hideLabel : true,
+                    listeners : {change: 'onSponsorsChange'},
+                    reference : 'sponsors-checkbox',
+                    style     : {marginTop: '.3em'},
+                    valueLabel: 'Sponsors Only',
+                    width     : 200
+                }, {
+                    module    : CheckBox,
+                    checked   : false,
+                    hideLabel : true,
                     listeners : {change: 'onHideAutomationChange'},
                     reference : 'hide-automation-checkbox',
                     style     : {marginTop: '.3em'},
@@ -194,6 +203,23 @@ class ControlsContainer extends Container {
                     reference : 'sponsors-checkbox',
                     valueLabel: 'Sponsorable Only',
                     width     : 200
+                }, {
+                    module   : Button,
+                    ariaLabel: 'Copy shareable link for current view and filters',
+                    cls      : ['controls-copy-view-button'],
+                    handler  : 'onCopyViewLinkClick',
+                    iconCls  : 'fa-solid fa-link',
+                    reference: 'copy-view-link-button',
+                    text     : 'Copy View Link',
+                    ui       : 'secondary',
+                    width    : 200
+                }, {
+                    ntype    : 'component',
+                    cls      : ['controls-copy-status'],
+                    reference: 'controls-copy-status',
+                    role     : 'status',
+                    tag      : 'div',
+                    vdom     : {'aria-live': 'polite'}
                 }, {
                     ntype : 'container',
                     cls   : ['devindex-saved-views-section'],

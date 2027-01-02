@@ -1,13 +1,18 @@
-import Button        from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import Controller    from '../../../../node_modules/neo.mjs/src/controller/Component.mjs';
-import GridContainer from './GridContainer.mjs';
-import SavedViews    from '../../store/SavedViews.mjs';
+import Button           from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import Controller       from '../../../../node_modules/neo.mjs/src/controller/Component.mjs';
+import GridContainer    from './GridContainer.mjs';
+import PermalinkService from './PermalinkService.mjs';
+import SavedViews       from '../../store/SavedViews.mjs';
 
 const
     controlSyncBindings = [
-        ['login-field', 'login', false], ['name-field', 'name', false], ['bio-field', 'bio', false],
-        ['hireable-checkbox', 'isHireable', true], ['hide-automation-checkbox', 'commitRatio', true],
-        ['watchlist-only-checkbox', 'watchlistOnly', true], ['sponsors-checkbox', 'hasSponsors', true]
+        ['login-field',              'login',         false],
+        ['name-field',               'name',          false],
+        ['bio-field',                'bio',           false],
+        ['hireable-checkbox',        'isHireable',    true],
+        ['sponsors-checkbox',        'hasSponsors',   true],
+        ['hide-automation-checkbox', 'commitRatio',   true],
+        ['watchlist-only-checkbox',  'watchlistOnly', true]
     ],
     dataModeRadioRefs   = {commits: 'data-mode-commits', private: 'data-mode-private', public: 'data-mode-public', total: 'data-mode-total'},
     disabledOnlyFilters = new Set(['hasSponsors']),
@@ -17,7 +22,8 @@ const
 
 /**
  * @summary Orchestrates home-view search filters, contribution data modes, saved filter presets,
- * watchlist filtering, grid selection, and settings controls.
+ * watchlist filtering, developer profile selection, canonical permalink hydration/synchronization,
+ * share-link copying, and settings controls.
  *
  * @class DevIndex.view.home.MainContainerController
  * @extends Neo.controller.Component
@@ -37,6 +43,18 @@ class MainContainerController extends Controller {
      */
     activePresetId = null
     /**
+     * Canonical login of the currently selected or deep-linked contributor profile.
+     * @member {String|null} activeUserLogin=null
+     * @protected
+     */
+    activeUserLogin = null
+    /**
+     * Guards local control-initiated store filter writes so `onContributorsStoreFilter` does not overwrite active user typing.
+     * @member {Boolean} applyingControlFilter=false
+     * @protected
+     */
+    applyingControlFilter = false
+    /**
      * @member {Boolean} applyingPreset=false
      * @protected
      */
@@ -47,6 +65,12 @@ class MainContainerController extends Controller {
      */
     boundContributorsStore = null
     /**
+     * Monotonic token preventing overlapping feedback resets on repeated Copy View Link clicks.
+     * @member {Number} copyViewFeedbackToken=0
+     * @protected
+     */
+    copyViewFeedbackToken = 0
+    /**
      * @member {Object|null} fieldFilterSequences=null
      * @protected
      */
@@ -56,25 +80,105 @@ class MainContainerController extends Controller {
      * @protected
      */
     filterSequence = 0
-    /** @member {Boolean} firstFiltering=true */
+    /**
+     * @member {Boolean} firstFiltering=true
+     */
     firstFiltering = true
+    /**
+     * Deep-linked login awaiting hydration from the streaming `Contributors` store.
+     * @member {{login: String}|null} pendingUserLookup=null
+     * @protected
+     */
+    pendingUserLookup = null
     /**
      * @member {Number} presetSequence=0
      * @protected
      */
     presetSequence = 0
-    /** @member {Object|null} selectedRecord=null */
+    /**
+     * Monotonic counter invalidating superseded async scroll waits.
+     * @member {Number} scrollRequestToken=0
+     * @protected
+     */
+    scrollRequestToken = 0
+    /**
+     * Currently selected contributor record for the Profile panel.
+     * @member {Object|null} selectedRecord=null
+     */
     selectedRecord = null
     /**
+     * Guards programmatic control updates so syncing fields/checkboxes/radios from store, preset, or route never feeds back.
      * @member {Boolean} syncingControls=false
      * @protected
      */
     syncingControls = false
     /**
+     * Guards programmatic `country-field` synchronization so updating or clearing the ComboBox never writes back over
+     * an externally applied `countryCode` filter.
      * @member {Boolean} syncingCountryField=false
      * @protected
      */
     syncingCountryField = false
+    /**
+     * Guards route-driven hydration so applying permalink state into the store never re-enters `syncHomeRoute`.
+     * @member {Boolean} syncingFromRoute=false
+     * @protected
+     */
+    syncingFromRoute = false
+
+    /**
+     * @summary Applies a parsed Home permalink state to the `Contributors` store, `dataMode` state,
+     * `ControlsContainer` inputs, and deep-linked developer profile without feedback loops.
+     * @param {Object} rawState Parsed permalink state from {@link PermalinkService.parse}.
+     */
+    applyPermalinkState(rawState) {
+        let me      = this,
+            state   = PermalinkService.normalizeState(rawState),
+            seq     = (me.filterSequence || 0) + 1,
+            grid    = me.getReference('grid'),
+            store   = grid?.store,
+            profile = me.getReference('profile-container');
+
+        me.syncingFromRoute = true;
+
+        try {
+            me.filterSequence         = seq;
+            me.presetSequence         = seq;
+            me.fieldFilterSequences ||= {};
+            filterProperties.forEach(prop => { me.fieldFilterSequences[prop] = seq });
+
+            if (store) {
+                me.applyStoreFilters(store, state)
+            }
+
+            if (me.getState?.('dataMode') !== state.mode) {
+                me.setState?.('dataMode', state.mode)
+            }
+
+            if (grid && grid.dataMode !== state.mode) {
+                grid.dataMode = state.mode
+            }
+
+            me.syncControlsFromStore();
+
+            if (state.user) {
+                me.activeUserLogin   = state.user;
+                me.pendingUserLookup = {login: state.user}
+            } else {
+                me.activeUserLogin   = null;
+                me.pendingUserLookup = null;
+                profile?.hideUnknownUserNotice?.()
+            }
+        } finally {
+            me.syncingFromRoute = false
+        }
+
+        me.syncActivePresetState?.();
+
+        if (state.user) {
+            me.resolvePendingUserLookup({allowUnknown: me.isStoreSettled(store)})
+        }
+    }
 
     /**
      * @summary Atomically applies a saved preset while invalidating any earlier pending async filter writes or URL reads.
@@ -85,28 +189,44 @@ class MainContainerController extends Controller {
         let me         = this,
             savedViews = me.getSavedViewsStore?.(),
             target     = typeof preset === 'string' ? savedViews?.getPreset?.(preset) : preset;
-        if (!target) return null;
+
+        if (!target) {
+            return null
+        }
+
         let seq                                = (me.filterSequence || 0) + 1,
             grid                               = me.getReference?.('grid'),
             store                              = grid?.store,
             normalized                         = SavedViews.normalizePreset(target),
             {dataMode, filters, sortDirection} = normalized,
             sortProperty                       = GridContainer.mapSortPropertyForDataMode(normalized.sortProperty, dataMode);
+
         me.bindContributorsStore?.(store || me.getContributorsStore?.());
         me.applyingPreset = true;
+
         try {
             me.filterSequence         = seq;
             me.presetSequence         = seq;
             me.fieldFilterSequences ||= {};
             filterProperties.forEach(prop => { me.fieldFilterSequences[prop] = seq });
+
             (me.component?.getStateProvider || (!me.component && me.setState)) && me.setState('dataMode', dataMode);
             grid && grid.dataMode !== dataMode && (grid.dataMode = dataMode);
+
             if (store) {
                 let touched = [];
+
                 for (const prop of filterProperties) {
-                    if (prop === 'watchlist') continue;
+                    if (prop === 'watchlist') {
+                        continue
+                    }
+
                     let filter = store.getFilter?.(prop);
-                    if (!filter) continue;
+
+                    if (!filter) {
+                        continue
+                    }
+
                     filter.suspendEvents = true;
                     touched.push(filter);
                     if (disabledOnlyFilters.has(prop)) {
@@ -117,14 +237,18 @@ class MainContainerController extends Controller {
                         filter.value = filters[prop]
                     }
                 }
+
                 store.setWatchlistFilter?.(filters.watchlistOnly ? new Set(savedViews?.watchlist || []) : null, {silent: true});
                 touched.forEach(filter => { filter.suspendEvents = false });
                 store.filter?.();
+
                 let activeSorter = store.sorters?.[0];
+
                 if (!activeSorter || activeSorter.property !== sortProperty || activeSorter.direction !== sortDirection) {
                     store.sort?.({direction: sortDirection, property: sortProperty})
                 }
             }
+
             grid && (grid.syncHeaderSortState?.(sortProperty, sortDirection), grid.repaintCells?.(), grid.isLoading = false);
             me.syncControlsFromState({dataMode, filters});
             me.activePresetId = target.id || null;
@@ -132,27 +256,104 @@ class MainContainerController extends Controller {
         } finally {
             me.applyingPreset = false
         }
+
+        me.syncHomeRoute?.();
+
         return {dataMode, filters, sortDirection, sortProperty}
     }
 
     /**
-     * @summary Subscribes to `contributors` store sort and filter events so active preset state stays synchronized.
+     * @summary Updates every Home filter on `Contributors` in a single batched `store.filter()` pass.
+     * @param {Neo.data.Store} store Target `DevIndex.store.Contributors` instance.
+     * @param {Object}         state Normalized permalink state.
+     * @protected
+     */
+    applyStoreFilters(store, state) {
+        let specs = [
+                {disabled: false,           property: 'bio',          value: state.bio      || null},
+                {disabled: false,           property: 'commitRatio',  value: state.noauto   ? 90 : null},
+                {disabled: false,           property: 'countryCode',  value: state.country  || null},
+                {disabled: !state.sponsors, property: 'hasSponsors'},
+                {disabled: false,           property: 'isHireable',   value: state.hireable ? true : null},
+                {disabled: false,           property: 'login',        value: state.login    || null},
+                {disabled: false,           property: 'name',         value: state.name     || null},
+                {disabled: !state.org,      property: 'organization', value: state.org      || null},
+                {disabled: !state.repo,     property: 'topRepo',      value: state.repo     || null}
+            ],
+            changed = false;
+
+        for (let spec of specs) {
+            let filter = store.getFilter?.(spec.property);
+
+            if (!filter) {
+                continue
+            }
+
+            if (disabledOnlyFilters.has(spec.property)) {
+                if (filter.disabled !== spec.disabled) {
+                    changed              = true;
+                    filter.suspendEvents = true;
+
+                    try {
+                        filter.disabled = spec.disabled
+                    } finally {
+                        filter.suspendEvents = false
+                    }
+                }
+            } else if (filter.disabled !== spec.disabled || filter.value !== spec.value) {
+                changed              = true;
+                filter.suspendEvents = true;
+
+                try {
+                    filter.set({
+                        disabled: spec.disabled,
+                        value   : spec.value
+                    })
+                } finally {
+                    filter.suspendEvents = false
+                }
+            }
+        }
+
+        if (store.getFilter?.('watchlist')) {
+            changed = true;
+            store.setWatchlistFilter?.(null, {silent: true})
+        }
+
+        if (changed) {
+            store.filter()
+        }
+    }
+
+    /**
+     * @summary Subscribes to `contributors` store filter, load, and sort events so permalinks and active preset
+     * state stay synchronized.
      * @param {Neo.data.Store|null} store Contributors store instance to observe.
      * @protected
      */
     bindContributorsStore(store) {
         let me = this;
-        if (me.boundContributorsStore === store) return;
-        me.boundContributorsStore?.un?.({
-            filter: me.onStoreViewStateChange,
-            scope : me,
-            sort  : me.onStoreViewStateChange
-        });
+
+        if (me.boundContributorsStore === store) {
+            return
+        }
+
+        if (me.boundContributorsStore && !me.boundContributorsStore.isDestroyed) {
+            me.boundContributorsStore.un?.({
+                filter: me.onContributorsStoreFilter,
+                load  : me.onContributorsStoreLoad,
+                sort  : me.onContributorsStoreSort,
+                scope : me
+            })
+        }
+
         me.boundContributorsStore = store || null;
+
         store?.on?.({
-            filter: me.onStoreViewStateChange,
-            scope : me,
-            sort  : me.onStoreViewStateChange
+            filter: me.onContributorsStoreFilter,
+            load  : me.onContributorsStoreLoad,
+            sort  : me.onContributorsStoreSort,
+            scope : me
         })
     }
 
@@ -165,9 +366,11 @@ class MainContainerController extends Controller {
         let me           = this,
             store        = me.getContributorsStore?.(),
             activeSorter = store?.sorters?.[0];
+
         if (store && (!activeSorter || typeof activeSorter.property !== 'string' || !activeSorter.property.trim())) {
             return null
         }
+
         return me.captureCurrentViewState()
     }
 
@@ -176,11 +379,11 @@ class MainContainerController extends Controller {
      * @returns {{dataMode: String, filters: Object, sortDirection: String, sortProperty: String}} Snapshot of current view state.
      */
     captureCurrentViewState() {
-        let me           = this,
-            grid         = me.getReference?.('grid'),
-            store        = grid?.store,
-            stateMode    = me.component?.getStateProvider ? me.getState('dataMode') : (me.component ? null : me.getState?.('dataMode')),
-            activeSorter = store?.sorters?.[0],
+        let me             = this,
+            grid           = me.getReference?.('grid'),
+            store          = grid?.store,
+            stateMode      = me.component?.getStateProvider ? me.getState('dataMode') : (me.component ? null : me.getState?.('dataMode')),
+            activeSorter   = store?.sorters?.[0],
             orgFilter      = store?.getFilter?.('organization'),
             repoFilter     = store?.getFilter?.('topRepo'),
             sponsorsFilter = store?.getFilter?.('hasSponsors'),
@@ -191,24 +394,40 @@ class MainContainerController extends Controller {
                 topRepo      : repoFilter && !repoFilter.disabled ? (repoFilter.value || null) : null,
                 watchlistOnly: Boolean(watchFilter && !watchFilter.disabled)
             };
+
         scalarFilterFields.forEach(prop => { rawFilters[prop] = store?.getFilter?.(prop)?.value ?? null });
+
         let normalized = SavedViews.normalizePreset({
             dataMode     : stateMode || grid?.dataMode || 'total',
             filters      : rawFilters,
             sortDirection: activeSorter?.direction,
             sortProperty : activeSorter?.property
         });
+
         normalized.sortProperty = GridContainer.mapSortPropertyForDataMode(normalized.sortProperty, normalized.dataMode);
         return normalized
     }
 
     /**
-     * @summary Detaches contributors and saved-views store listeners before destruction.
-     * @param {...*} args Destroy arguments forwarded to `super.destroy`.
+     * @summary Releases contributors, saved-views, grid view, and tab listeners before controller destruction.
+     * @param {...*} args Arguments forwarded to `super.destroy`.
      */
     destroy(...args) {
-        let me = this;
+        let me        = this,
+            grid      = me.getReference?.('grid'),
+            gridStore = grid?.store;
+
         me.bindContributorsStore?.(null);
+
+        if (gridStore && !gridStore.isDestroyed) {
+            gridStore.un?.({
+                filter: me.onContributorsStoreFilter,
+                load  : me.onContributorsStoreLoad,
+                sort  : me.onContributorsStoreSort,
+                scope : me
+            })
+        }
+
         me.getSavedViewsStore?.()?.un?.({
             hydrated       : me.onSavedViewsHydrated,
             mutate         : me.onSavedViewsMutate,
@@ -216,6 +435,17 @@ class MainContainerController extends Controller {
             scope          : me,
             watchlistChange: me.syncActiveWatchlistFilter
         });
+
+        if (grid?.view && !grid.view.isDestroyed) {
+            grid.view.un?.({
+                deselect: me.onGridDeselect,
+                select  : me.onGridSelect,
+                scope   : me
+            })
+        }
+
+        me.getReference?.('controls-tab-container')?.un?.('activeIndexChange', me.onControlsTabChange, me);
+
         super.destroy(...args)
     }
 
@@ -227,9 +457,30 @@ class MainContainerController extends Controller {
     getContributorsStore() {
         let me        = this,
             gridStore = me.getReference?.('grid')?.store;
-        if (gridStore) return gridStore;
+
+        if (gridStore) {
+            return gridStore
+        }
+
         let component = me.component;
+
         return component?.getStateProvider ? (component.getStateProvider()?.getStore?.('contributors') || null) : null
+    }
+
+    /**
+     * @summary Serializes the live Home view state (active filters, mode, and active user) into its canonical route.
+     * @returns {String}
+     */
+    getCurrentPermalinkRoute() {
+        let me    = this,
+            store = me.getReference?.('grid')?.store || null,
+            mode  = me.getState?.('dataMode') || 'total';
+
+        return PermalinkService.formatHomeRoute(PermalinkService.extractFromStore({
+            dataMode: mode,
+            store,
+            user    : me.activeUserLogin
+        }))
     }
 
     /**
@@ -239,16 +490,56 @@ class MainContainerController extends Controller {
      */
     getSavedViewsStore() {
         let component = this.component;
+
         return component?.getStateProvider ? (component.getStateProvider()?.getStore?.('savedViews') || null) : null
     }
 
     /**
-     * @summary Persists the Grid sparkline animation preference and updates shared state.
-     * @param {Object} data CheckBox change event payload.
+     * @summary Resolves the active window base URL used to build absolute shareable links.
+     * @returns {String}
+     * @protected
+     */
+    getShareBaseUrl() {
+        let config = Neo.windowConfigs?.[this.windowId] || Neo.config;
+
+        return config?.url?.href || config?.url?.base || ''
+    }
+
+    /**
+     * @summary Resolves the enclosing `ViewportController`, if mounted inside a viewport.
+     * @returns {DevIndex.view.ViewportController|null}
+     * @protected
+     */
+    getViewportController() {
+        return this.component?.up?.('viewport')?.getController?.() || null
+    }
+
+    /**
+     * @summary Reports whether the `Contributors` store has finished loading/streaming its dataset.
+     * @param {Neo.data.Store|null} store Target store instance.
+     * @returns {Boolean}
+     * @protected
+     */
+    isStoreSettled(store) {
+        if (!store || store.isLoading || store.isStreaming) {
+            return false
+        }
+
+        return Boolean(store.isLoaded || (store.allItems?.count ?? store.count ?? 0) > 0)
+    }
+
+    /**
+     * @summary Updates grid sparkline animation preference and persists it to LocalStorage.
+     * @param {Object} data CheckBox change payload.
      */
     onAnimateGridVisualsChange(data) {
         this.setState('animateGridVisuals', data.value);
-        Neo.main.addon.LocalStorage.updateLocalStorageItem({key: 'devindexAnimateGridVisuals', value: String(data.value), windowId: this.windowId})
+
+        Neo.main.addon.LocalStorage.updateLocalStorageItem({
+            key     : 'devindexAnimateGridVisuals',
+            value   : String(data.value),
+            windowId: this.windowId
+        })
     }
 
     /**
@@ -258,15 +549,24 @@ class MainContainerController extends Controller {
     onApplyPresetClick(data) {
         let me     = this,
             preset = me.getSavedViewsStore?.()?.getPreset?.(data?.component?.presetId);
+
         preset && (me.applyPreset(preset), me.setSavedViewsStatus(`Applied "${preset.name}".`))
     }
 
     /**
-     * @summary Updates the grid body horizontal buffer column range when the Settings selector changes.
+     * @summary Updates the horizontal column buffer range from the Settings selector.
      * @param {Object} data ComboBox change payload.
      */
     onBufferColumnRangeChange(data) {
-        data.oldValue && (this.getReference('grid').body.bufferColumnRange = parseInt(Neo.isRecord(data.value) ? data.value.id : data.value))
+        if (data.oldValue) {
+            let value = data.value;
+
+            if (Neo.isRecord(value)) {
+                value = value.id
+            }
+
+            this.getReference('grid').body.bufferColumnRange = parseInt(value)
+        }
     }
 
     /**
@@ -274,21 +574,35 @@ class MainContainerController extends Controller {
      * @param {Object} data ComboBox change payload.
      */
     onBufferRowRangeChange(data) {
-        data.oldValue && (this.getReference('grid').view.bufferRowRange = parseInt(Neo.isRecord(data.value) ? data.value.id : data.value))
+        if (data.oldValue) {
+            let value = data.value;
+
+            if (Neo.isRecord(value)) {
+                value = value.id
+            }
+
+            this.getReference('grid').view.bufferRowRange = parseInt(value)
+        }
     }
 
     /**
-     * @summary Wires grid selection, controls tab listeners, saved-view subscriptions, and guarded URL country hydration.
+     * @summary Wires grid view selection, controls tab listeners, store and saved-views subscriptions, and initial
+     * permalink or pre-existing filter synchronization once the component hierarchy is constructed.
      */
     onComponentConstructed() {
-        let me         = this,
-            grid       = me.getReference('grid'),
-            store      = me.getContributorsStore?.() || grid?.store,
-            activeCode = store?.getFilter('countryCode')?.value,
-            savedViews = me.getSavedViewsStore?.();
-        grid?.view?.on('select', me.onGridSelect, me);
+        let me           = this,
+            grid         = me.getReference('grid'),
+            store        = me.getContributorsStore?.() || grid?.store,
+            savedViews   = me.getSavedViewsStore?.(),
+            viewportCtrl = me.getViewportController?.(),
+            pending      = viewportCtrl?.consumePendingHomePermalink?.();
+
+        grid?.view?.on?.('select',   me.onGridSelect,   me);
+        grid?.view?.on?.('deselect', me.onGridDeselect, me);
+
         me.bindContributorsStore?.(store);
-        me.getReference('controls-tab-container')?.on('activeIndexChange', me.onControlsTabChange, me);
+        me.getReference('controls-tab-container')?.on?.('activeIndexChange', me.onControlsTabChange, me);
+
         if (savedViews) {
             savedViews.on({
                 hydrated       : me.onSavedViewsHydrated,
@@ -299,38 +613,194 @@ class MainContainerController extends Controller {
             });
             me.syncSavedPresetsList?.()
         }
-        if (activeCode) { me.syncCountryField(activeCode); return }
-        let startupGeneration = me.filterSequence || 0;
-        Neo.Main.getByPath({path: 'location.search', windowId: me.windowId}).then(data => {
-            if (me.isDestroyed || (me.filterSequence || 0) !== startupGeneration) return;
-            let store      = me.getReference('grid')?.store,
-                orgFilter  = store?.getFilter('organization'),
-                repoFilter = store?.getFilter('topRepo');
-            if (store?.getFilter('countryCode')?.value || (orgFilter && !orgFilter.disabled && orgFilter.value) || (repoFilter && !repoFilter.disabled && repoFilter.value)) return;
-            let country = data ? new URLSearchParams(data).get('country') : null,
-                field   = country ? me.getReference('country-field') : null;
-            field && (field.value = country)
-        })
+
+        if (pending?.state) {
+            me.applyPermalinkState?.(pending.state);
+            return
+        }
+
+        let activeCode = store?.getFilter?.('countryCode')?.value;
+
+        if (activeCode) {
+            me.syncCountryField?.(activeCode);
+            me.syncFromActiveStore?.();
+            return
+        }
+
+        me.syncFromActiveStore?.();
+
+        if (!viewportCtrl && Neo.Main?.getByPath) {
+            let startupGeneration = me.filterSequence || 0;
+
+            Neo.Main.getByPath({path: 'location.search', windowId: me.windowId}).then(data => {
+                if (me.isDestroyed || (me.filterSequence || 0) !== startupGeneration) {
+                    return
+                }
+
+                let liveStore  = me.getReference('grid')?.store,
+                    orgFilter  = liveStore?.getFilter?.('organization'),
+                    repoFilter = liveStore?.getFilter?.('topRepo');
+
+                if (
+                    liveStore?.getFilter?.('countryCode')?.value ||
+                    (orgFilter  && !orgFilter.disabled  && orgFilter.value) ||
+                    (repoFilter && !repoFilter.disabled && repoFilter.value)
+                ) {
+                    return
+                }
+
+                let country = data ? new URLSearchParams(data).get('country') : null,
+                    field   = country ? me.getReference('country-field') : null;
+
+                field && (field.value = country)
+            })
+        }
     }
 
     /**
-     * @summary Populates the Profile tab with the latest selected contributor record when activated.
-     * @param {Object} data Tab activeIndex change payload.
+     * @summary Keeps the Home permalink URL and active preset state in sync when `Contributors` store filters change
+     * (e.g. clearing an organization or repository pill in `ActiveFilterToolbar`).
+     * @protected
+     */
+    onContributorsStoreFilter() {
+        let me = this;
+
+        if (!me.applyingPreset) {
+            me.syncActivePresetState?.()
+        }
+
+        if (!me.syncingFromRoute && !me.applyingPreset) {
+            if (!me.applyingControlFilter) {
+                me.syncControlsFromStore()
+            }
+
+            me.syncHomeRoute()
+        }
+    }
+
+    /**
+     * @summary Progressively resolves any pending `?user=<login>` lookup as `users.jsonl` chunks stream in,
+     * only declaring an unknown developer after streaming completes.
+     * @param {Object} [data] Store `load` event payload.
+     * @protected
+     */
+    onContributorsStoreLoad(data) {
+        let me = this;
+
+        if (data?.isSort) {
+            if (!me.applyingPreset) {
+                me.syncActivePresetState?.()
+            }
+
+            return
+        }
+
+        if (!me.pendingUserLookup) {
+            return
+        }
+
+        let store        = me.getReference('grid')?.store,
+            allowUnknown = Boolean(!data?.isLoading && !store?.isLoading && !store?.isStreaming);
+
+        me.resolvePendingUserLookup({allowUnknown})
+    }
+
+    /**
+     * @summary Keeps active preset state synchronized whenever the `Contributors` sorter changes.
+     * @protected
+     */
+    onContributorsStoreSort() {
+        let me = this;
+
+        if (!me.applyingPreset) {
+            me.syncActivePresetState?.()
+        }
+    }
+
+    /**
+     * @summary Populates `ProfileContainer` when the user switches to the Profile tab with an active selection.
+     * @param {Object} data Tab container `activeIndexChange` payload.
      */
     onControlsTabChange(data) {
         let me = this;
-        data.value === 1 && me.selectedRecord && me.getReference('profile-container')?.updateRecord(me.selectedRecord)
+
+        if (data.value === 1 && me.selectedRecord) { // 1 = Profile Tab
+            me.getReference('profile-container')?.updateRecord(me.selectedRecord)
+        }
     }
 
     /**
-     * @summary Updates the shared `dataMode` state so both the grid and status toolbar stay in sync.
+     * @summary Copies the canonical shareable URL for the active filtered leaderboard view via the main-thread
+     * Clipboard API bridge and announces accessible `"Copied!"` confirmation feedback.
+     * @returns {Promise<Boolean>}
+     */
+    async onCopyViewLinkClick() {
+        let me     = this,
+            store  = me.getReference('grid')?.store || null,
+            mode   = me.getState?.('dataMode') || 'total',
+            btn    = me.getReference('copy-view-link-button'),
+            status = me.getReference('controls-copy-status'),
+            state  = PermalinkService.extractFromStore({dataMode: mode, store}),
+            url    = PermalinkService.buildShareUrl({baseUrl: me.getShareBaseUrl(), state}),
+            token  = ++me.copyViewFeedbackToken,
+            copied = false;
+
+        try {
+            copied = Boolean(await Neo.main.DomAccess?.writeClipboardText?.({
+                text    : url,
+                windowId: me.windowId
+            }))
+        } catch {
+            copied = false
+        }
+
+        if (me.isDestroyed || me.copyViewFeedbackToken !== token) {
+            return copied
+        }
+
+        if (copied) {
+            btn?.set({
+                iconCls: 'fa-solid fa-check',
+                text   : 'Copied!'
+            });
+
+            if (status) {
+                status.text = 'Copied! View link copied to clipboard.'
+            }
+        } else if (status) {
+            status.text = 'Could not copy view link.'
+        }
+
+        await me.timeout(2000);
+
+        if (!me.isDestroyed && me.copyViewFeedbackToken === token) {
+            btn?.set({
+                iconCls: 'fa-solid fa-link',
+                text   : 'Copy View Link'
+            });
+
+            if (status) {
+                status.text = ''
+            }
+        }
+
+        return copied
+    }
+
+    /**
+     * @summary Updates the shared `dataMode` state, active preset state, and Home permalink route when the mode radio changes.
      * @param {Object} data Radio change payload containing the newly selected mode.
      */
     onDataModeChange(data) {
         let me = this;
-        if (me.syncingControls || !data.value) return;
+
+        if (me.syncingControls || me.syncingFromRoute || !data.value) {
+            return
+        }
+
         me.setState('dataMode', data.component.dataMode);
-        me.syncActivePresetState?.()
+        me.syncActivePresetState?.();
+        me.syncHomeRoute?.()
     }
 
     /**
@@ -342,7 +812,11 @@ class MainContainerController extends Controller {
             presetId   = data?.component?.presetId,
             savedViews = me.getSavedViewsStore?.(),
             preset     = savedViews?.getPreset?.(presetId);
-        if (!preset || !savedViews.deletePreset(presetId)) return;
+
+        if (!preset || !savedViews.deletePreset(presetId)) {
+            return
+        }
+
         me.activePresetId === presetId && (me.activePresetId = null);
         me.syncSavedPresetsList?.();
         me.setSavedViewsStatus(`Deleted "${preset.name}".`)
@@ -357,48 +831,86 @@ class MainContainerController extends Controller {
             savedViews = me.getSavedViewsStore?.(),
             panel      = me.getReference?.('views-json-panel'),
             field      = me.getReference?.('views-json-field');
-        if (!savedViews) return;
+
+        if (!savedViews) {
+            return
+        }
+
         let json   = savedViews.exportJSON(),
             copied = false;
+
         field && (field.value = json);
         panel && (panel.hidden = false);
-        try { copied = Boolean(await Neo.main?.DomAccess?.writeClipboardText?.({text: json, windowId: me.windowId})) } catch {}
+
+        try {
+            copied = Boolean(await Neo.main?.DomAccess?.writeClipboardText?.({text: json, windowId: me.windowId}))
+        } catch {}
+
         !me.isDestroyed && me.setSavedViewsStatus(copied ? 'Copied JSON to clipboard.' : 'Exported JSON ready below.')
     }
 
     /**
-     * @summary Applies text or country filter changes through the shared sequence-guarded runner.
-     * @param {Object} data Form field change payload.
+     * @summary Applies text and Country field filter changes through the shared sequence-guarded runner.
+     * @param {Object} data Field change payload.
      * @returns {Promise<void>}
      */
     async onFilterChange(data) {
         let me       = this,
             property = data.component.name;
-        if (me.syncingControls || (property === 'countryCode' && me.syncingCountryField)) return;
+
+        if (me.syncingControls || me.syncingFromRoute || (property === 'countryCode' && me.syncingCountryField)) {
+            return
+        }
+
         let value = data.component.getSubmitValue();
+
         property === 'countryCode' && value && (value = value.toUpperCase());
         await MainContainerController.applyFilterChange({controller: me, property, value})
     }
 
     /**
-     * @summary Mirrors grid scrolling state into shared state so header canvas visuals can adapt.
-     * @param {Object} data Grid scrolling change payload.
+     * @summary Clears active user selection state when the currently selected row is toggled off.
+     * @param {Object} data Grid view `deselect` payload.
+     */
+    onGridDeselect(data) {
+        let me = this;
+
+        if (data?.record && me.selectedRecord?.login === data.record.login) {
+            me.activeUserLogin = null;
+            me.selectedRecord  = null;
+            me.syncHomeRoute?.()
+        }
+    }
+
+    /**
+     * @summary Mirrors grid scrolling state into viewport state so header visuals can adapt.
+     * @param {Object} data Scroll state change payload.
      */
     onGridIsScrollingChange(data) {
         this.setState('isScrolling', data.value)
     }
 
     /**
-     * @summary Syncs the selected contributor record into the Profile panel when active or popped out.
-     * @param {Object} data Grid selection event payload.
+     * @summary Syncs the selected contributor record into the Profile panel and updates the canonical `user=` permalink.
+     * @param {Object} data Grid view `select` payload.
      */
     onGridSelect(data) {
         let me           = this,
             record       = data.record,
             profile      = me.getReference('profile-container'),
             tabContainer = me.getReference('controls-tab-container');
-        me.selectedRecord = record;
-        record && profile && (tabContainer?.activeIndex === 1 || profile.isPoppedOut) && profile.updateRecord(record)
+
+        me.selectedRecord    = record;
+        me.activeUserLogin   = record?.login || null;
+        me.pendingUserLookup = null;
+
+        if (record && profile && (tabContainer?.activeIndex === 1 || profile.isPoppedOut)) {
+            profile.updateRecord(record)
+        }
+
+        if (!me.syncingFromRoute) {
+            me.syncHomeRoute?.()
+        }
     }
 
     /**
@@ -407,7 +919,13 @@ class MainContainerController extends Controller {
      * @returns {Promise<void>}
      */
     async onHideAutomationChange(data) {
-        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'commitRatio', value: data.value ? 90 : null})
+        let me = this;
+
+        if (me.syncingControls || me.syncingFromRoute) {
+            return
+        }
+
+        await MainContainerController.applyFilterChange({controller: me, property: 'commitRatio', value: data.value ? 90 : null})
     }
 
     /**
@@ -416,7 +934,13 @@ class MainContainerController extends Controller {
      * @returns {Promise<void>}
      */
     async onHireableChange(data) {
-        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'isHireable', value: data.value ? true : null})
+        let me = this;
+
+        if (me.syncingControls || me.syncingFromRoute) {
+            return
+        }
+
+        await MainContainerController.applyFilterChange({controller: me, property: 'isHireable', value: data.value ? true : null})
     }
 
     /**
@@ -427,8 +951,16 @@ class MainContainerController extends Controller {
             panel  = me.getReference?.('views-json-panel'),
             field  = me.getReference?.('views-json-field'),
             result = me.getSavedViewsStore?.()?.importJSON(field?.value ?? '');
-        if (!result) return;
-        if (!result.ok) { me.setSavedViewsStatus(result.error, true); return }
+
+        if (!result) {
+            return
+        }
+
+        if (!result.ok) {
+            me.setSavedViewsStatus(result.error, true);
+            return
+        }
+
         field && (field.value = '');
         panel && (panel.hidden = true);
         me.syncActivePresetState?.(false, false);
@@ -452,10 +984,21 @@ class MainContainerController extends Controller {
         let me        = this,
             nameField = me.getReference?.('preset-name-field'),
             name      = typeof nameField?.value === 'string' ? nameField.value.trim() : '';
-        if (!name) { me.setSavedViewsStatus('Enter a name to save the current view.', true); return }
+
+        if (!name) {
+            me.setSavedViewsStatus('Enter a name to save the current view.', true);
+            return
+        }
+
         me.bindContributorsStore?.(me.getContributorsStore?.());
+
         let record = me.saveCurrentView(name);
-        if (!record) { me.setSavedViewsStatus('Unable to save preset.', true); return }
+
+        if (!record) {
+            me.setSavedViewsStatus('Unable to save preset.', true);
+            return
+        }
+
         nameField && (nameField.value = '');
         me.activePresetId = record.id;
         me.syncSavedPresetsList?.();
@@ -477,25 +1020,31 @@ class MainContainerController extends Controller {
      */
     onSavedViewsMutate() {
         let me = this;
+
         me.syncActivePresetState?.(false, false);
         me.syncSavedPresetsList?.()
     }
 
     /**
      * @summary Updates the v14 `Neo.grid.View#selectionModel` when the user switches selection modes.
-     * @param {Object} data Radio change payload containing `component.selectionModel`.
+     * @param {Object} data Radio change payload.
      */
     onSelectionModelChange(data) {
         this.getReference('grid').view.selectionModel = data.component.selectionModel
     }
 
     /**
-     * @summary Persists the slow header canvas preference and updates shared state.
+     * @summary Updates the slow header canvas visual preference and persists it to LocalStorage.
      * @param {Object} data CheckBox change payload.
      */
     onSlowHeaderVisualsChange(data) {
         this.setState('slowHeaderVisuals', data.value);
-        Neo.main.addon.LocalStorage.updateLocalStorageItem({key: 'devindexSlowHeaderVisuals', value: String(data.value), windowId: this.windowId})
+
+        Neo.main.addon.LocalStorage.updateLocalStorageItem({
+            key     : 'devindexSlowHeaderVisuals',
+            value   : String(data.value),
+            windowId: this.windowId
+        })
     }
 
     /**
@@ -504,15 +1053,13 @@ class MainContainerController extends Controller {
      * @returns {Promise<void>}
      */
     async onSponsorsChange(data) {
-        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'hasSponsors', value: Boolean(data.value)})
-    }
+        let me = this;
 
-    /**
-     * @summary Reconciles the highlighted preset whenever the contributors store sort or filter state changes.
-     * @protected
-     */
-    onStoreViewStateChange() {
-        !this.applyingPreset && this.syncActivePresetState()
+        if (me.syncingControls || me.syncingFromRoute) {
+            return
+        }
+
+        await MainContainerController.applyFilterChange({controller: me, property: 'hasSponsors', value: Boolean(data.value)})
     }
 
     /**
@@ -522,12 +1069,31 @@ class MainContainerController extends Controller {
         let me    = this,
             panel = me.getReference?.('views-json-panel'),
             field = me.getReference?.('views-json-field');
-        if (!panel) return;
+
+        if (!panel) {
+            return
+        }
+
         let nextHidden = !panel.hidden;
+
         !nextHidden && field && (field.value = '');
         panel.hidden = nextHidden;
         me.setSavedViewsStatus('');
         !nextHidden && field?.focus?.()
+    }
+
+    /**
+     * @summary Clears stale unknown `user` permalink state after the user dismisses the unknown-developer notice.
+     */
+    onUnknownUserNoticeDismissed() {
+        let me = this;
+
+        me.pendingUserLookup = null;
+
+        if (!me.selectedRecord) {
+            me.activeUserLogin = null;
+            me.syncHomeRoute()
+        }
     }
 
     /**
@@ -536,7 +1102,86 @@ class MainContainerController extends Controller {
      * @returns {Promise<void>}
      */
     async onWatchlistOnlyChange(data) {
-        !this.syncingControls && await MainContainerController.applyFilterChange({controller: this, property: 'watchlist', value: Boolean(data.value)})
+        let me = this;
+
+        if (me.syncingControls || me.syncingFromRoute) {
+            return
+        }
+
+        await MainContainerController.applyFilterChange({controller: me, property: 'watchlist', value: Boolean(data.value)})
+    }
+
+    /**
+     * @summary Attempts to resolve `pendingUserLookup` against `Contributors` (case-insensitively), selecting,
+     * scrolling to, and presenting the developer profile on match, or showing the neutral notice once settled.
+     * @param {Object}  [options={}]                 Resolution options.
+     * @param {Boolean} [options.allowUnknown=false] True once `Contributors` streaming/loading has completed.
+     * @returns {Boolean} True when a resolution (match or confirmed unknown) completed.
+     */
+    resolvePendingUserLookup({allowUnknown=false}={}) {
+        let me      = this,
+            pending = me.pendingUserLookup;
+
+        if (!pending?.login) {
+            return false
+        }
+
+        let grid          = me.getReference('grid'),
+            store         = grid?.store,
+            profile       = me.getReference('profile-container'),
+            tabContainer  = me.getReference('controls-tab-container'),
+            viewportCtrl  = me.getViewportController(),
+            visibleRecord = store?.get(pending.login) || null,
+            record        = visibleRecord || store?.allItems?.get(pending.login) || null;
+
+        if (record) {
+            let previousLogin = me.activeUserLogin;
+
+            me.pendingUserLookup = null;
+            me.selectedRecord    = record;
+            me.activeUserLogin   = record.login;
+
+            if (visibleRecord && grid?.view) {
+                let recordId = grid.view.getRecordId?.(visibleRecord);
+
+                if (recordId != null) {
+                    grid.view.rowSelectionModel?.selectRow?.(recordId)
+                }
+
+                me.scrollToRecord(visibleRecord)
+            }
+
+            if (tabContainer) {
+                tabContainer.activeIndex = 1
+            }
+
+            profile?.updateRecord?.(record);
+            viewportCtrl?.setControlsExpanded?.(true);
+
+            if (previousLogin !== record.login) {
+                me.syncHomeRoute()
+            }
+
+            return true
+        }
+
+        if (allowUnknown) {
+            let requestedLogin = pending.login;
+
+            me.pendingUserLookup = null;
+            me.selectedRecord    = null;
+
+            if (tabContainer) {
+                tabContainer.activeIndex = 1
+            }
+
+            profile?.updateRecord?.(null);
+            profile?.showUnknownUserNotice?.(requestedLogin);
+            viewportCtrl?.setControlsExpanded?.(true);
+            return true
+        }
+
+        return false
     }
 
     /**
@@ -546,7 +1191,64 @@ class MainContainerController extends Controller {
      */
     saveCurrentView(name) {
         let savedViews = this.getSavedViewsStore?.();
+
         return savedViews ? savedViews.savePreset({...this.captureCurrentViewState(), name}) : null
+    }
+
+    /**
+     * @summary Scrolls the virtualized `GridContainer` view so `record` enters the viewport cleanly,
+     * waiting for initial mount, viewport measurement, and pending VDOM row-height updates.
+     * @param {Object} record Hydrated contributor record present in `grid.store`.
+     * @returns {Promise<Boolean>}
+     */
+    async scrollToRecord(record) {
+        let me    = this,
+            grid  = me.getReference('grid'),
+            view  = grid?.view,
+            store = grid?.store;
+
+        if (!record || !grid || !view || !store) {
+            return false
+        }
+
+        let token = ++me.scrollRequestToken;
+
+        for (let attempt = 0; attempt < 40; attempt++) {
+            if (me.isDestroyed || me.scrollRequestToken !== token) {
+                return false
+            }
+
+            if (view.mounted && view.availableHeight > 0 && !view.isVdomUpdating) {
+                break
+            }
+
+            if (view.isVdomUpdating && typeof view.promiseUpdate === 'function') {
+                await view.promiseUpdate()
+            } else {
+                await me.timeout(25)
+            }
+        }
+
+        if (me.isDestroyed || me.scrollRequestToken !== token) {
+            return false
+        }
+
+        let index = store.indexOf(record);
+
+        if (index < 0) {
+            return false
+        }
+
+        let rowHeight       = grid.rowHeight || 50,
+            availableHeight = view.availableHeight || 0,
+            targetTop       = Math.max(0, index * rowHeight - Math.floor(Math.max(0, availableHeight - rowHeight) / 2));
+
+        if (typeof view.scrollToOffset === 'function') {
+            view.scrollToOffset(targetTop);
+            return true
+        }
+
+        return false
     }
 
     /**
@@ -557,6 +1259,7 @@ class MainContainerController extends Controller {
      */
     setSavedViewsStatus(message, isError=false) {
         let status = this.getReference?.('saved-views-status');
+
         status && (status.toggleCls?.('is-error', Boolean(isError)), status.set({hidden: !message, text: message || ''}))
     }
 
@@ -569,18 +1272,25 @@ class MainContainerController extends Controller {
     syncActivePresetState(allowRematch=true, refreshList=true) {
         let me         = this,
             savedViews = me.getSavedViewsStore?.();
-        if (me.applyingPreset || !savedViews) return;
+
+        if (me.applyingPreset || !savedViews) {
+            return
+        }
+
         let current    = me.captureComparableViewState(),
             active     = me.activePresetId ? savedViews.getPreset?.(me.activePresetId) : null,
             nextActive = null;
+
         if (current) {
             if (active && MainContainerController.matchesPresetState(active, current)) {
                 nextActive = active.id
             } else if (allowRematch) {
                 let matched = savedViews.items.find(item => MainContainerController.matchesPresetState(item, current));
+
                 nextActive = matched?.id || null
             }
         }
+
         if (nextActive !== me.activePresetId) {
             me.activePresetId = nextActive;
             refreshList && me.syncSavedPresetsList?.()
@@ -596,11 +1306,12 @@ class MainContainerController extends Controller {
             store      = me.getReference?.('grid')?.store,
             filter     = store?.getFilter?.('watchlist'),
             savedViews = me.getSavedViewsStore?.();
+
         filter && !filter.disabled && savedViews && store.setWatchlistFilter?.(new Set(savedViews.watchlist))
     }
 
     /**
-     * @summary Synchronizes drawer search, data-mode, and filter controls to match a preset without firing change handlers.
+     * @summary Synchronizes drawer search, data-mode, and filter controls to match a snapshot without firing change handlers.
      * @param {Object} data          Target view state to project onto the drawer controls.
      * @param {String} data.dataMode Active contribution metric mode.
      * @param {Object} data.filters  Normalized filter snapshot.
@@ -608,34 +1319,116 @@ class MainContainerController extends Controller {
      */
     syncControlsFromState({dataMode, filters}) {
         let me = this;
+
         me.syncingControls = true;
+
         try {
             me.syncCountryField(filters.countryCode);
+
             for (const [ref, prop, isToggle] of controlSyncBindings) {
                 let cmp = me.getReference?.(ref);
-                cmp && (isToggle ? (cmp.checked = Boolean(filters[prop])) : (cmp.value = filters[prop] || null))
+
+                if (!cmp) {
+                    continue
+                }
+
+                if (isToggle) {
+                    let next = Boolean(filters[prop]);
+
+                    if (Boolean(cmp.checked) !== next) {
+                        cmp.checked = next
+                    }
+                } else {
+                    let next = filters[prop] || null,
+                        curr = typeof cmp.getSubmitValue === 'function'
+                            ? PermalinkService.normalizeText(cmp.getSubmitValue())
+                            : PermalinkService.normalizeText(cmp.value);
+
+                    if (curr !== next) {
+                        cmp.value = next
+                    }
+                }
             }
+
             let modeRadio = me.getReference?.(dataModeRadioRefs[dataMode] || dataModeRadioRefs.total);
-            modeRadio && (modeRadio.checked = true)
+
+            if (modeRadio && !modeRadio.checked) {
+                modeRadio.checked = true
+            }
         } finally {
             me.syncingControls = false
         }
     }
 
     /**
+     * @summary Synchronizes all `ControlsContainer` search fields, filter checkboxes, and `dataMode` radios
+     * to match the live `Contributors` store and `dataMode` state without firing change feedback loops.
+     */
+    syncControlsFromStore() {
+        let me    = this,
+            store = me.getContributorsStore?.();
+
+        if (!store) {
+            return
+        }
+
+        me.syncControlsFromState(me.captureCurrentViewState())
+    }
+
+    /**
      * @summary Synchronizes `country-field` to match an externally applied `countryCode` filter without feeding back.
+     * Clears the field when the active code is absent from the Country store so a stale country name is never displayed.
      * @param {String|null} countryCode Uppercase country or region code filtering `Contributors`, or `null`.
      */
     syncCountryField(countryCode) {
         let me           = this,
             countryField = me.getReference('country-field');
-        if (!countryField) return;
+
+        if (!countryField) {
+            return
+        }
+
         let lowerCode = countryCode ? String(countryCode).trim().toLowerCase() : null,
             nextValue = countryField.store
                 ? (lowerCode && countryField.store.get(lowerCode) ? lowerCode : null)
                 : (countryCode ? String(countryCode).trim().toUpperCase() : null);
+
         me.syncingCountryField = true;
-        try { countryField.value = nextValue } finally { me.syncingCountryField = false }
+
+        try {
+            countryField.value = nextValue
+        } finally {
+            me.syncingCountryField = false
+        }
+    }
+
+    /**
+     * @summary Reconciles `ControlsContainer` inputs and the browser hash with pre-existing `Contributors` filters
+     * (e.g. after drilling down into `/home` from Country Analytics or Ecosystem Explorer).
+     */
+    syncFromActiveStore() {
+        let me = this;
+
+        me.syncControlsFromStore();
+
+        if (me.getCurrentPermalinkRoute() !== '/home') {
+            me.syncHomeRoute()
+        }
+    }
+
+    /**
+     * @summary Updates the browser hash route (`replaceState`) to reflect active Home filters, mode, and user
+     * whenever the Home view is currently active.
+     */
+    syncHomeRoute() {
+        let me           = this,
+            viewportCtrl = me.getViewportController?.();
+
+        if (me.syncingFromRoute || me.applyingPreset || !viewportCtrl || (viewportCtrl.isHomeViewActive && !viewportCtrl.isHomeViewActive())) {
+            return
+        }
+
+        viewportCtrl.syncHomeRoute?.(me.getCurrentPermalinkRoute(), true)
     }
 
     /**
@@ -646,9 +1439,14 @@ class MainContainerController extends Controller {
         let me         = this,
             list       = me.getReference?.('saved-presets-list'),
             savedViews = me.getSavedViewsStore?.();
-        if (!list || !savedViews) return;
+
+        if (!list || !savedViews) {
+            return
+        }
+
         let records = savedViews.items,
             rows    = list.items || [];
+
         if (records.length > 0 && rows.length === records.length && rows.every((row, i) => {
             let applyBtn = row?.items?.[0];
             return applyBtn?.presetId === records[i].id && applyBtn?.text === records[i].name
@@ -656,15 +1454,18 @@ class MainContainerController extends Controller {
             rows.forEach((row, i) => {
                 let isActive = me.activePresetId === records[i].id,
                     applyBtn = row.items[0];
+
                 row.toggleCls?.('is-active', isActive);
                 applyBtn && (applyBtn.pressed = isActive)
             });
             return
         }
+
         let items = savedViews.count === 0
             ? [{ntype: 'component', cls: ['devindex-saved-presets-empty'], text: 'No saved views yet'}]
             : records.map(r => {
                 let isActive = me.activePresetId === r.id;
+
                 return {
                     ntype : 'container',
                     cls   : isActive ? ['devindex-saved-preset-item', 'is-active'] : ['devindex-saved-preset-item'],
@@ -675,6 +1476,7 @@ class MainContainerController extends Controller {
                     ]
                 }
             });
+
         list.removeAll();
         list.add(items)
     }
@@ -691,24 +1493,37 @@ class MainContainerController extends Controller {
     static async applyFilterChange({controller, property, value}) {
         let grid = controller.getReference('grid'),
             seq  = (controller.filterSequence || 0) + 1;
+
         controller.filterSequence                 = seq;
         controller.fieldFilterSequences         ||= {};
         controller.fieldFilterSequences[property] = seq;
         controller.activePresetId != null && (controller.activePresetId = null, controller.syncSavedPresetsList?.());
+
         if (controller.firstFiltering) {
             controller.firstFiltering = false;
             grid.isLoading            = 'Is Loading';
             await controller.timeout(5)
         }
-        if (controller.isDestroyed || (controller.presetSequence || 0) > seq || controller.fieldFilterSequences?.[property] !== seq) return;
-        if (property === 'watchlist') {
-            grid.store.setWatchlistFilter?.(value ? new Set(controller.getSavedViewsStore?.()?.watchlist || []) : null)
-        } else if (disabledOnlyFilters.has(property)) {
-            grid.store.getFilter(property).disabled = !value
-        } else {
-            grid.store.getFilter(property).value = value
+        if (controller.isDestroyed || (controller.presetSequence || 0) > seq || controller.fieldFilterSequences?.[property] !== seq) {
+            return
         }
-        grid.isLoading = false
+
+        controller.applyingControlFilter = true;
+
+        try {
+            if (property === 'watchlist') {
+                grid.store.setWatchlistFilter?.(value ? new Set(controller.getSavedViewsStore?.()?.watchlist || []) : null)
+            } else if (disabledOnlyFilters.has(property)) {
+                grid.store.getFilter(property).disabled = !value
+            } else {
+                grid.store.getFilter(property).value = value
+            }
+        } finally {
+            controller.applyingControlFilter = false
+        }
+
+        grid.isLoading = false;
+        controller.syncHomeRoute?.()
     }
 
     /**
@@ -719,8 +1534,12 @@ class MainContainerController extends Controller {
      * @static
      */
     static matchesPresetState(preset, viewState) {
-        if (!preset || !viewState) return false;
+        if (!preset || !viewState) {
+            return false
+        }
+
         let normalized = SavedViews.normalizePreset(preset);
+
         normalized.sortProperty = GridContainer.mapSortPropertyForDataMode(normalized.sortProperty, normalized.dataMode);
         return SavedViews.areViewStatesEqual(normalized, viewState)
     }

@@ -68,15 +68,27 @@ class Contributors extends Store {
      * @member {String} lastStructuralFilterState=''
      */
     lastStructuralFilterState = ''
-
     /**
      * @member {Number} lastRankAssigned=0
      */
     lastRankAssigned = 0
+    /**
+     * Lazy case-insensitive login index (`lowerLogin -> canonicalLogin`) populated incrementally on raw-key miss.
+     * @member {Map<String, String>|null} loginIndex=null
+     * @protected
+     */
+    loginIndex = null
+    /**
+     * Count of source items already indexed into `loginIndex`.
+     * @member {Number} loginIndexCount=0
+     * @protected
+     */
+    loginIndexCount = 0
 
     /**
-     * @param {Array|Object} item
-     * @param {Boolean} [init]
+     * @summary Adds contributor rows and assigns global stream rank.
+     * @param {Array|Object} item   Raw contributor object(s) or record(s) to add.
+     * @param {Boolean}      [init] True to eagerly instantiate records.
      * @returns {Number|Object[]|Neo.data.Model[]}
      */
     add(item, init) {
@@ -94,7 +106,33 @@ class Contributors extends Store {
             record.rank        = me.lastRankAssigned;
         }
 
-        return super.add(items, init);
+        return super.add(items, init)
+    }
+
+    /**
+     * @summary Clears the store and resets the lazy case-insensitive login index on full reset.
+     * @param {Boolean} [reset=true] True to also clear `allItems` and reset `loginIndex`.
+     */
+    clear(reset=true) {
+        if (reset) {
+            this.loginIndex      = null;
+            this.loginIndexCount = 0
+        }
+
+        super.clear(reset)
+    }
+
+    /**
+     * @summary Silently clears the store and resets the lazy case-insensitive login index on full reset.
+     * @param {Boolean} [reset=true] True to also clear `allItems` and reset `loginIndex`.
+     */
+    clearSilent(reset=true) {
+        if (reset) {
+            this.loginIndex      = null;
+            this.loginIndexCount = 0
+        }
+
+        super.clearSilent(reset)
     }
 
 
@@ -277,6 +315,48 @@ class Contributors extends Store {
         let slug = Contributors.getTopRepoSlug(item);
 
         return !(slug && slug.toLowerCase() === target)
+    }
+
+    /**
+     * @summary Resolves case-insensitive GitHub login keys via a lazily populated incremental index
+     * (`lowerLogin -> canonicalLogin`) before falling back to `Store#getCanonicalKey`.
+     * @param {*}                    value         Key as received by `get()` or `getRow()`.
+     * @param {Neo.data.Model|null}  [model]       Optional row model.
+     * @param {String}               [keyProperty] Resolved key field name.
+     * @returns {*|undefined}
+     */
+    getCanonicalKey(value, model, keyProperty) {
+        if (typeof value === 'string') {
+            let me          = this,
+                sourceItems = me.allItems?._items || me._items,
+                len         = sourceItems.length;
+
+            if (!me.loginIndex) {
+                me.loginIndex      = new Map();
+                me.loginIndexCount = 0
+            }
+
+            if (me.loginIndexCount < len) {
+                for (let i = me.loginIndexCount; i < len; i++) {
+                    let item  = sourceItems[i],
+                        login = item?.login ?? item?.l;
+
+                    if (login) {
+                        me.loginIndex.set(String(login).toLowerCase(), login)
+                    }
+                }
+
+                me.loginIndexCount = len
+            }
+
+            let canonical = me.loginIndex.get(value.toLowerCase());
+
+            if (canonical) {
+                return canonical
+            }
+        }
+
+        return super.getCanonicalKey(value, model, keyProperty)
     }
 
     /**

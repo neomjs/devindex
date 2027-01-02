@@ -59,7 +59,8 @@ class Viewport extends BaseViewport {
                 {module: () => import('./home/MainContainer.mjs')},
                 {module: () => import('./learn/MainContainer.mjs')},
                 {module: () => import('./analytics/CountryAnalyticsContainer.mjs')},
-                {module: () => import('./analytics/EcosystemExplorerContainer.mjs')}
+                {module: () => import('./analytics/EcosystemExplorerContainer.mjs')},
+                {module: () => import('./compare/CompareContainer.mjs'), reference: 'compare-view'}
             ]
         }],
         /**

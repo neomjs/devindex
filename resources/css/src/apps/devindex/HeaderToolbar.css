@@ -45,13 +45,14 @@
     }
 
     @media (max-width: 640px) {
-        --neo-button-min-width     : 0;
-        --neo-button-padding       : 0 5px;
-        --neo-button-text-font-size: 12px;
-        --neo-toolbar-gap          : 2px;
-        --neo-toolbar-padding      : 4px 6px;
+        --neo-button-min-width: 0;
+        --neo-button-padding  : 0 5px;
+        --neo-toolbar-gap     : 2px;
+        --neo-toolbar-padding : 4px 6px;
 
         .neo-button.neo-button-ghost {
+            --neo-button-text-font-size: 12px;
+
             &:not(:first-child) {
                 margin-left: 0;
             }
@@ -95,13 +96,47 @@
         }
     }
 
-    @media (max-width: 430px) {
-        --neo-button-padding : 0 4px;
+    @media (max-width: 480px) {
+        --neo-button-padding : 0 3px;
         --neo-toolbar-gap    : 1px;
         --neo-toolbar-padding: 4px;
 
+        .neo-button.neo-button-ghost {
+            --neo-button-text-font-size: 11px;
+
+            &.logo {
+                min-width: 26px;
+                width    : 26px;
+
+                .neo-button-glyph.neo-logo-blue {
+                    height    : 20px;
+                    min-height: 20px;
+                    min-width : 20px;
+                    width     : 20px;
+                }
+            }
+        }
+
         .devindex-header-social-icons {
             margin-left: 0;
+
+            .neo-button.neo-button-ghost {
+                min-width: 26px;
+                width    : 26px;
+
+                .neo-button-glyph {
+                    font-size: 16px;
+                }
+
+                &:last-child {
+                    min-width: 32px;
+                    width    : 32px;
+
+                    .neo-button-glyph {
+                        font-size: 18px;
+                    }
+                }
+            }
         }
     }
 

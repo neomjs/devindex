@@ -1,0 +1,29 @@
+:where(.neo-theme-neo-light) {
+    .devindex-compare-tray {
+        --devindex-compare-tray-bg     : var(--neo-color-background-subtle, #f5f7fb);
+        --devindex-compare-chip-bg     : var(--neo-color-background-surface, #ffffff);
+        --devindex-compare-border      : var(--neo-color-border-subtle, #d6dde8);
+        --devindex-compare-text-default: var(--neo-color-text-primary, #172033);
+        --devindex-compare-text-muted  : var(--neo-color-text-secondary, #4f5d75);
+        --devindex-compare-series-1    : #2563eb;
+        --devindex-compare-series-2    : #059669;
+        --devindex-compare-series-3    : #d97706;
+        --devindex-compare-series-4    : #dc2626;
+        --devindex-compare-series-5    : #7c3aed;
+    }
+}
+
+:where(.neo-theme-neo-dark) {
+    .devindex-compare-tray {
+        --devindex-compare-tray-bg     : var(--neo-color-background-subtle, #141923);
+        --devindex-compare-chip-bg     : var(--neo-color-background-surface, #1c2433);
+        --devindex-compare-border      : var(--neo-color-border-subtle, #2b364a);
+        --devindex-compare-text-default: var(--neo-color-text-primary, #eef2f9);
+        --devindex-compare-text-muted  : var(--neo-color-text-secondary, #9aa7bd);
+        --devindex-compare-series-1    : #60a5fa;
+        --devindex-compare-series-2    : #34d399;
+        --devindex-compare-series-3    : #fbbf24;
+        --devindex-compare-series-4    : #f87171;
+        --devindex-compare-series-5    : #c084fc;
+    }
+}

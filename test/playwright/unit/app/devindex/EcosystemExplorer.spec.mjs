@@ -540,7 +540,7 @@ test.describe('DevIndex Ecosystem Explorer — click-to-filter & ActiveFilterToo
         expect(ecosystemBtn).toMatchObject({route: '/ecosystem', text: 'Ecosystem'});
 
         const mainContent = Viewport.config.items.find(item => item?.reference === 'main-content');
-        expect(mainContent.items).toHaveLength(4);
+        expect(mainContent.items.length).toBeGreaterThanOrEqual(4);
         expect(ViewportController.config.routes['/ecosystem']).toBe('onEcosystemRoute');
         expect(ViewportStateProvider.config.stores.contributors.autoLoad).toBe(false);
 

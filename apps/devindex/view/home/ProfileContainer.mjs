@@ -1,8 +1,9 @@
-import Button    from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
-import Container from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
-import Image     from '../../../../node_modules/neo.mjs/src/component/Image.mjs';
-import Popout    from '../../../../node_modules/neo.mjs/src/plugin/Popout.mjs';
-import VDomUtil  from '../../../../node_modules/neo.mjs/src/util/VDom.mjs';
+import Button         from '../../../../node_modules/neo.mjs/src/button/Base.mjs';
+import CompareService from '../compare/CompareService.mjs';
+import Container      from '../../../../node_modules/neo.mjs/src/container/Base.mjs';
+import Image          from '../../../../node_modules/neo.mjs/src/component/Image.mjs';
+import Popout         from '../../../../node_modules/neo.mjs/src/plugin/Popout.mjs';
+import VDomUtil       from '../../../../node_modules/neo.mjs/src/util/VDom.mjs';
 
 /**
  * @summary Displays the currently selected contributor's profile details and supports detaching the live profile
@@ -18,10 +19,23 @@ class ProfileContainer extends Container {
          */
         className: 'DevIndex.view.home.ProfileContainer',
         /**
+         * @member {Object} bind
+         * @reactive
+         */
+        bind: {
+            compareLogins: data => data.compareLogins
+        },
+        /**
          * @member {String[]} cls=['devindex-profile-container']
          * @reactive
          */
         cls: ['devindex-profile-container'],
+        /**
+         * @summary Ordered list of GitHub logins currently selected for head-to-head comparison.
+         * @member {String[]} compareLogins_=[]
+         * @reactive
+         */
+        compareLogins_: [],
         /**
          * @summary Whether the profile content is currently hosted in a detached secondary window.
          * @member {Boolean} isPoppedOut_=false
@@ -144,6 +158,14 @@ class ProfileContainer extends Container {
                             }]
                         }
                     }, {
+                        module   : Button,
+                        ariaLabel: 'Add developer to comparison',
+                        cls      : ['profile-compare-button'],
+                        iconCls  : 'fa-solid fa-code-compare',
+                        reference: 'profile-compare-button',
+                        text     : 'Add to Compare',
+                        ui       : 'secondary'
+                    }, {
                         ntype    : 'component',
                         tag      : 'div',
                         cls      : ['profile-bio'],
@@ -214,6 +236,18 @@ class ProfileContainer extends Container {
      */
     get popout() {
         return this.popoutHost?.getPlugin('popout') || null
+    }
+
+    /**
+     * @summary Syncs the Profile Compare toggle button whenever the shared comparison list changes.
+     * @param {String[]} value    Updated comparison login list.
+     * @param {String[]} oldValue Previous comparison login list.
+     * @protected
+     */
+    afterSetCompareLogins(value, oldValue) {
+        if (oldValue !== undefined) {
+            this.syncCompareButton()
+        }
     }
 
     /**
@@ -334,7 +368,22 @@ class ProfileContainer extends Container {
     }
 
     /**
-     * @summary Caches the live content subtree, binds pop-out/re-attach actions, and attaches
+     * @summary Toggles the currently displayed developer in or out of the shared head-to-head comparison selection.
+     * @protected
+     */
+    onCompareButtonClick() {
+        let me    = this,
+            login = me.currentRecord?.login;
+
+        if (!login) {
+            return
+        }
+
+        me.up('viewport')?.getController()?.toggleCompareLogin?.(login)
+    }
+
+    /**
+     * @summary Caches the live content subtree, binds compare/pop-out/re-attach actions, and attaches
      * {@link Neo.plugin.Popout} when running inside a SharedWorker.
      */
     onConstructed() {
@@ -344,10 +393,20 @@ class ProfileContainer extends Container {
             actions     = me.getReference('profile-actions'),
             popoutBtn   = me.getReference('popout-button'),
             reattachBtn = me.getReference('reattach-button'),
-            dismissBtn  = me.getReference('popup-blocked-dismiss');
+            dismissBtn  = me.getReference('popup-blocked-dismiss'),
+            compareBtn;
 
         me.profileContent = me.getReference('profile-content');
         me.popoutHost     = me.getReference('profile-popout-host');
+        compareBtn        = me.profileContent?.getReference('profile-compare-button');
+
+        if (compareBtn) {
+            compareBtn.set({
+                handler     : 'onCompareButtonClick',
+                handlerScope: me
+            });
+            me.syncCompareButton()
+        }
 
         if (popoutBtn) {
             popoutBtn.handler = me.openPopout.bind(me)
@@ -438,6 +497,63 @@ class ProfileContainer extends Container {
     }
 
     /**
+     * @summary Updates the "Add to Compare" button label, icon, pressed state, and capacity lock for `currentRecord`.
+     * @protected
+     */
+    syncCompareButton() {
+        let me      = this,
+            content = me.profileContent || me.getReference('profile-content'),
+            btn     = content?.getReference('profile-compare-button'),
+            login   = me.currentRecord?.login || '',
+            logins  = Array.isArray(me.compareLogins) ? me.compareLogins : [];
+
+        if (!btn) {
+            return
+        }
+
+        if (!login) {
+            btn.set({
+                ariaLabel: 'Add developer to comparison',
+                disabled : true,
+                iconCls  : 'fa-solid fa-code-compare',
+                pressed  : false,
+                text     : 'Add to Compare'
+            });
+            return
+        }
+
+        let lower      = login.toLowerCase(),
+            inCompare  = logins.some(item => item.toLowerCase() === lower),
+            atCapacity = !inCompare && logins.length >= CompareService.maxContributors;
+
+        if (inCompare) {
+            btn.set({
+                ariaLabel: `Remove @${login} from comparison`,
+                disabled : false,
+                iconCls  : 'fa-solid fa-check',
+                pressed  : true,
+                text     : 'In Compare'
+            })
+        } else if (atCapacity) {
+            btn.set({
+                ariaLabel: `Comparison limit of ${CompareService.maxContributors} developers reached`,
+                disabled : true,
+                iconCls  : 'fa-solid fa-code-compare',
+                pressed  : false,
+                text     : `Compare Full (${CompareService.maxContributors}/${CompareService.maxContributors})`
+            })
+        } else {
+            btn.set({
+                ariaLabel: `Add @${login} to comparison`,
+                disabled : false,
+                iconCls  : 'fa-solid fa-code-compare',
+                pressed  : false,
+                text     : 'Add to Compare'
+            })
+        }
+    }
+
+    /**
      * @summary Renders `record` into the live profile subtree whether docked in Window 1 or detached in Window 2.
      * @param {Object|null} record
      */
@@ -454,6 +570,7 @@ class ProfileContainer extends Container {
             vdom, avatar, name, login;
 
         me.currentRecord = record || null;
+        me.syncCompareButton();
 
         if (!content || !wrapper || !holder || !header) {
             return

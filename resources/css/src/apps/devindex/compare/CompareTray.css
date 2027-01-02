@@ -1,0 +1,110 @@
+.devindex-compare-tray {
+    background-color: var(--devindex-compare-tray-bg);
+    border-left     : 1px solid var(--devindex-compare-border);
+    border-right    : 1px solid var(--devindex-compare-border);
+    border-top      : 1px solid var(--devindex-compare-border);
+    box-sizing      : border-box;
+    gap             : 8px 12px;
+    max-width       : 100%;
+    padding         : 8px 12px;
+
+    .compare-tray-label {
+        color      : var(--devindex-compare-text-muted);
+        font-size  : 0.85rem;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .compare-tray-chips.neo-chip-list {
+        align-items     : center;
+        background-color: transparent;
+        border          : 0;
+        box-sizing      : border-box;
+        display         : flex;
+        flex            : 1 1 200px;
+        flex-wrap       : wrap;
+        gap             : 6px;
+        max-width       : 100%;
+        min-width       : 0;
+        overflow        : visible;
+        padding         : 0;
+
+        .neo-list-item.compare-tray-chip {
+            --neo-list-item-background-color: transparent;
+
+            background-color: transparent;
+            display         : inline-flex;
+            margin          : 0;
+            max-width       : 100%;
+            min-width       : 0;
+            padding         : 0;
+
+            .neo-chip {
+                background-color: var(--devindex-compare-chip-bg);
+                border          : 1px solid var(--devindex-compare-border);
+                border-radius   : 999px;
+                box-sizing      : border-box;
+                display         : inline-flex;
+                height          : 28px;
+                max-width       : 100%;
+                min-width       : 0;
+                overflow        : hidden;
+                padding         : 0 2px;
+
+                .neo-chip-glyph {
+                    color      : var(--devindex-compare-series-color);
+                    flex-shrink: 0;
+                    font-size  : 8px;
+                    margin     : 0 0 0 8px;
+                }
+
+                .neo-chip-text {
+                    color        : var(--devindex-compare-text-default);
+                    flex         : 1 1 auto;
+                    font-size    : 0.82rem;
+                    font-weight  : 500;
+                    margin-inline: 6px 2px;
+                    min-width    : 0;
+                    overflow     : hidden;
+                    text-overflow: ellipsis;
+                    white-space  : nowrap;
+                }
+
+                .neo-chip-close-button {
+                    color      : var(--devindex-compare-text-muted);
+                    flex-shrink: 0;
+                    font-size  : 0.85rem;
+                    margin     : 0 6px 0 4px;
+
+                    &:hover {
+                        color: var(--devindex-compare-text-default);
+                    }
+                }
+            }
+        }
+    }
+
+    .compare-tray-actions {
+        background-color: transparent;
+        gap             : 8px;
+        margin-left     : auto;
+    }
+
+    .compare-series-1 { --devindex-compare-series-color: var(--devindex-compare-series-1); }
+    .compare-series-2 { --devindex-compare-series-color: var(--devindex-compare-series-2); }
+    .compare-series-3 { --devindex-compare-series-color: var(--devindex-compare-series-3); }
+    .compare-series-4 { --devindex-compare-series-color: var(--devindex-compare-series-4); }
+    .compare-series-5 { --devindex-compare-series-color: var(--devindex-compare-series-5); }
+}
+
+@media (max-width: 640px) {
+    .devindex-compare-tray {
+        gap    : 6px 10px;
+        padding: 8px 10px;
+
+        .compare-tray-chips.neo-chip-list {
+            flex : 1 0 100%;
+            order: 3;
+        }
+    }
+}

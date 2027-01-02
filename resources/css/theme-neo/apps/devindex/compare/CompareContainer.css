@@ -1,0 +1,45 @@
+:where(.neo-theme-neo-light) {
+    .devindex-compare-container {
+        --devindex-compare-page-bg      : var(--neo-color-background-subtle, #f4f6fa);
+        --devindex-compare-surface-bg   : var(--neo-color-background-surface, #ffffff);
+        --devindex-compare-border       : var(--neo-color-border-subtle, #d6dde8);
+        --devindex-compare-grid-line    : rgba(23, 32, 51, 0.14);
+        --devindex-compare-text-default : var(--neo-color-text-primary, #172033);
+        --devindex-compare-text-muted   : var(--neo-color-text-secondary, #4f5d75);
+        --devindex-compare-pill-bg      : #f1f5fb;
+        --devindex-compare-leader-bg    : rgba(37, 99, 235, 0.10);
+        --devindex-compare-leader-text  : #1d4ed8;
+        --devindex-compare-notice-bg    : #fef9e7;
+        --devindex-compare-notice-border: #eab308;
+        --devindex-compare-notice-text  : #713f12;
+        --devindex-compare-card-shadow  : 0 2px 10px rgba(15, 23, 42, 0.06);
+        --devindex-compare-series-1     : #2563eb;
+        --devindex-compare-series-2     : #059669;
+        --devindex-compare-series-3     : #d97706;
+        --devindex-compare-series-4     : #dc2626;
+        --devindex-compare-series-5     : #7c3aed;
+    }
+}
+
+:where(.neo-theme-neo-dark) {
+    .devindex-compare-container {
+        --devindex-compare-page-bg      : var(--neo-color-background-canvas, #0f141e);
+        --devindex-compare-surface-bg   : var(--neo-color-background-surface, #171e2b);
+        --devindex-compare-border       : var(--neo-color-border-subtle, #2b364a);
+        --devindex-compare-grid-line    : rgba(238, 242, 249, 0.14);
+        --devindex-compare-text-default : var(--neo-color-text-primary, #eef2f9);
+        --devindex-compare-text-muted   : var(--neo-color-text-secondary, #9aa7bd);
+        --devindex-compare-pill-bg      : #202a3c;
+        --devindex-compare-leader-bg    : rgba(96, 165, 250, 0.16);
+        --devindex-compare-leader-text  : #93c5fd;
+        --devindex-compare-notice-bg    : rgba(251, 191, 36, 0.12);
+        --devindex-compare-notice-border: rgba(251, 191, 36, 0.45);
+        --devindex-compare-notice-text  : #fde68a;
+        --devindex-compare-card-shadow  : 0 4px 14px rgba(0, 0, 0, 0.35);
+        --devindex-compare-series-1     : #60a5fa;
+        --devindex-compare-series-2     : #34d399;
+        --devindex-compare-series-3     : #fbbf24;
+        --devindex-compare-series-4     : #f87171;
+        --devindex-compare-series-5     : #c084fc;
+    }
+}

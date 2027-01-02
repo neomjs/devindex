@@ -1,5 +1,6 @@
-import Progress from '../../../../node_modules/neo.mjs/src/component/Progress.mjs';
-import Toolbar  from '../../../../node_modules/neo.mjs/src/grid/footer/Toolbar.mjs';
+import ObservatoryDialog from './ObservatoryDialog.mjs';
+import Progress          from '../../../../node_modules/neo.mjs/src/component/Progress.mjs';
+import Toolbar           from '../../../../node_modules/neo.mjs/src/grid/footer/Toolbar.mjs';
 
 /**
  * @class DevIndex.view.home.StatusToolbar
@@ -67,6 +68,21 @@ class StatusToolbar extends Toolbar {
             text     : 'Stop',
             ui       : 'secondary'
         }, {
+            ntype    : 'button',
+            ariaLabel: 'Index Health & Transparency',
+            cls      : ['devindex-observatory-button'],
+            flex     : 'none',
+            handler  : 'up.onObservatoryButtonClick',
+            height   : 22,
+            iconCls  : 'fa-solid fa-heart-pulse',
+            reference: 'observatory-button',
+            ui       : 'secondary',
+            tooltip  : {
+                text     : 'Index Health & Transparency',
+                showDelay: 0,
+                hideDelay: 0
+            }
+        }, {
             ntype : 'container',
             cls   : ['devindex-stats-container'],
             layout: {ntype: 'hbox', align: 'center'},
@@ -88,6 +104,11 @@ class StatusToolbar extends Toolbar {
      * @member {Intl.NumberFormat} numberFormatter=new Intl.NumberFormat()
      */
     numberFormatter = new Intl.NumberFormat()
+
+    /**
+     * @member {DevIndex.view.home.ObservatoryDialog|null} observatoryDialog=null
+     */
+    observatoryDialog = null
 
     /**
      * @param {String} value
@@ -112,11 +133,45 @@ class StatusToolbar extends Toolbar {
     }
 
     /**
+     * @param {...*} args
+     */
+    destroy(...args) {
+        this.observatoryDialog?.destroy(true);
+        this.observatoryDialog = null;
+
+        super.destroy(...args)
+    }
+
+    /**
      * @summary Hydrates counts and streaming visibility from an already-bound store once child items exist.
      */
     onConstructed() {
         super.onConstructed();
         this.syncFromStore()
+    }
+
+    /**
+     * Opens or closes the Index Health & Transparency dialog.
+     * @param {Object} [data]
+     */
+    onObservatoryButtonClick(data) {
+        let me = this;
+
+        if (me.observatoryDialog && !me.observatoryDialog.isDestroyed) {
+            me.observatoryDialog.close();
+            return
+        }
+
+        let openerId = data?.component?.id || me.getReference('observatory-button')?.id;
+
+        me.observatoryDialog = Neo.create(ObservatoryDialog, {
+            appName  : me.appName,
+            listeners: {close: () => { me.observatoryDialog = null }},
+            openerId,
+            store    : me.store,
+            theme    : me.getTheme(),
+            windowId : me.windowId
+        })
     }
 
     /**

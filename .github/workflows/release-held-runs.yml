@@ -18,4 +18,4 @@ jobs:
     if: >-
       github.event.pull_request.user.type != 'Bot' &&
       !contains(fromJSON('["COLLABORATOR","MEMBER","OWNER"]'), github.event.pull_request.author_association)
-    uses: neomjs/neo/.github/workflows/release-held-runs.yml@3a1c247551a378c11434bbee7fe3063043d0840f
+    uses: neomjs/neo/.github/workflows/release-held-runs.yml@3662290825677d6e5240f5f71d31772a568c35bc

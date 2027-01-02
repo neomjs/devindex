@@ -7,7 +7,7 @@
     --devindex-saved-views-item-bg             : var(--neo-color-background-surface-raised, #f5f7fb);
     --devindex-saved-views-muted               : var(--neo-color-text-muted, #5c687a);
     --devindex-spotlight-hireable-icon-color   : var(--neo-color-text-success);
-    --devindex-spotlight-organic-icon-color    : var(--neo-color-text-accent);
+    --devindex-spotlight-organic-icon-color    : #0f766e;
     --devindex-spotlight-pill-active-bg        : var(--neo-color-background-accent);
     --devindex-spotlight-pill-active-bg-hover  : var(--neo-color-background-accent-hover);
     --devindex-spotlight-pill-active-border    : var(--neo-color-border-accent);
@@ -35,7 +35,7 @@
     --devindex-saved-views-item-bg             : var(--neo-color-background-surface-raised, #1f2430);
     --devindex-saved-views-muted               : var(--neo-color-text-muted, #9aa7bd);
     --devindex-spotlight-hireable-icon-color   : var(--neo-color-text-success);
-    --devindex-spotlight-organic-icon-color    : var(--neo-color-text-accent);
+    --devindex-spotlight-organic-icon-color    : #2dd4bf;
     --devindex-spotlight-pill-active-bg        : var(--neo-color-background-accent);
     --devindex-spotlight-pill-active-bg-hover  : var(--neo-color-background-accent-hover);
     --devindex-spotlight-pill-active-border    : var(--neo-color-border-accent-hover);

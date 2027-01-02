@@ -222,14 +222,17 @@
         }
 
         .devindex-spotlight-label {
-            margin-top: 1em;
+            margin-top: 0.25em;
         }
 
         .devindex-spotlight-filters {
-            gap       : 6px;
-            margin-top: 6px;
-            max-width : 100%;
-            width     : 200px;
+            border-bottom : 1px solid var(--neo-color-border-subtle, var(--neo-color-border-default));
+            gap           : 6px;
+            margin-bottom : 0.65em;
+            margin-top    : 6px;
+            max-width     : 100%;
+            padding-bottom: 0.75em;
+            width         : 200px;
 
             .devindex-spotlight-pill.neo-button {
                 --neo-button-background-color        : var(--devindex-spotlight-pill-bg);
